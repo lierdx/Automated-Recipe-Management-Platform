@@ -1,0 +1,35 @@
+# ===== Keil MDK 编译输出 =====
+MDK-ARM/*/
+DebugConfig/
+RTE/
+*.o
+*.d
+*.crf
+*.axf
+*.hex
+*.bin
+*.map
+*.lst
+*.dep
+*.lnp
+*.iex
+*.sct
+*.build_log.htm
+*.bak
+*.tmp
+
+# Keil 用户界面状态 / 调试器日志（含本机路径，不入库）
+*.uvguix.*
+JLinkLog.txt
+JLinkSettings.ini
+EventRecorderStub.scvd
+
+# ===== 重复副本，不入库 =====
+2026T - 副本/
+
+# ===== 系统与编辑器文件 =====
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
