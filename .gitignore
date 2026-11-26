@@ -24,6 +24,9 @@ JLinkLog.txt
 JLinkSettings.ini
 EventRecorderStub.scvd
 
+# CLI 构建/烧录日志
+*.log
+
 # ===== 重复副本，不入库 =====
 2026T - 副本/
 
