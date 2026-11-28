@@ -1000,6 +1000,21 @@
               <FileType>1</FileType>
               <FilePath>..\LVGL\UI\fonts\ui_font_font20.c</FilePath>
             </File>
+            <File>
+              <FileName>ui_font_font14.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\LVGL\UI\fonts\ui_font_font14.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_font_font32.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\LVGL\UI\fonts\ui_font_font32.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_Screen3.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\LVGL\UI\screens\ui_Screen3.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

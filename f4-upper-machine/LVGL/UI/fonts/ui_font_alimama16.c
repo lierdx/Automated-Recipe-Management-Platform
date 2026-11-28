@@ -1,4 +1,4 @@
-/*******************************************************************************
+﻿/*******************************************************************************
  * Size: 16 px
  * Bpp: 8
  * Opts: --bpp 8 --size 16 --font C:/Users/z3687/SquareLine/assets/AlimamaShuHeiTi-Bold.ttf -o C:/Users/z3687/SquareLine/assets\ui_font_alimama16.c --format lvgl -r 0x20-0x7f --symbols 用户登录： --no-compress --no-prefilter

@@ -13,5 +13,9 @@ void Get_Tare(void);
 /* 传感器连续超时达到阈值后返回 1,否则 0。
  * 依据《测试文档规范》WEIGHT-005:HX711 断线时显示传感器异常并停止配料 */
 uint8_t HX711_FaultActive(void);
+/* 皮重已成功获取返回 1,开机皮重未成功时返回 0。
+ * 未就绪期间 Get_Weight 不更新重量,任务侧持续重试 Get_Tare,
+ * 防止 pi_weight=0 时把偏移二进制中点误算成 ≈27000 的假净重 */
+uint8_t HX711_TareReady(void);
 #endif
 

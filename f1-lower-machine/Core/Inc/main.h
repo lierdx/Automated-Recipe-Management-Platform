@@ -80,6 +80,22 @@ void Error_Handler(void);
 /* HX711 原始值换算除数:内部计数 = 原始差值*xishu/WEIGHT_RAW_DIV
  * (等价于 grams=raw*xishu/1e7 再放大 10^WEIGHT_DECIMALS;标定系数不变) */
 #define WEIGHT_RAW_DIV   (10000000u / WEIGHT_SCALE)
+
+/* ---- F1/F4 链路与安全参数(测试规范 UART-101/106、DOCX 6.4) ---- */
+#define F4_LINK_TIMEOUT_MS   2000u  /*链路超时:F4 心跳 500ms,连续 4 帧丢失判失联*/
+#define ECHO_SUPPRESS_MS     2u     /*自发帧回声抑制窗口:回声在起始后≈0.6ms完成(帧0.52ms+IDLE判定),
+                                     *2ms 已足够覆盖且尽量少误伤真实 F4 命令(窗口内到达的真实帧会被丢弃)*/
+#define SETTLE_TIME_MS       1000u  /*配料完成静置确认(DOCX 6.4:静置 0.5~1s 后再确认)*/
+#define COMPLETE_TOL_G       2      /*完成容差 ±2g:欠差在容差内视为完成,超过才补料/报超差*/
+#define TOPUP_MAX            3u     /*欠差自动补料最大次数,超过置欠差故障(f:3)*/
+
+/* F1→F4 故障帧 "e:<code>"(6 字节 NUL 填充,与 w:/o: 同格式);e:0=故障恢复 */
+#define F1_FAULT_NONE      0u  /*正常(f:0 无需发送,变化检测跳过)*/
+#define F1_FAULT_SENSOR    1u  /*f:1 HX711 传感器故障(连续读取超时)*/
+#define F1_FAULT_LINK      2u  /*f:2 F4 链路失联(运行中 2s 无有效帧,已安全停机)*/
+#define F1_FAULT_UNDERDOSE 3u  /*f:3 补料超限仍欠差(静置确认 3 次未达标)*/
+/*v2 协议:急停不再占用故障码,以独立 e:<0/1> 帧回报状态(变化时发);
+ *F1_FAULT_ESTOP 仅保留供扩展参考,当前发送逻辑不使用*/
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

@@ -140,7 +140,10 @@ void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)
 
     GPIO_InitStruct.Pin = GPIO_PIN_3;
     GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    /*PA3 加内部上拉:未接 F4 时引脚悬空,TX 串扰/环境噪声易产生虚假起始位
+     *导致 F1 收到垃圾帧;上拉稳定空闲电平(高),F4 推挽 TX 可正常驱动覆盖。
+     *(生成区修改:CubeMX 重新生成会还原为 NOPULL,需在 .ioc 中同步 PA3 Pull-up)*/
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
     /* USART2 interrupt Init */

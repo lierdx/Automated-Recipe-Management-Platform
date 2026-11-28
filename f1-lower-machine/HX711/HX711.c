@@ -16,6 +16,12 @@ int   medleng = 0;          	//一组中值滤波数据中,进入滤波缓存的
 uint32_t	weight = 0;		      			//重量值
 uint32_t	pi_weight = 0;		        //皮重
 uint32_t	hx711_xishu=31580;		//这是一个修正系数，例如1000g砝码称出来是934g，则HX711_xishu=原数据*1000/934;
+/*皮重有效性标志:开机后第一次成功的 Get_Tare 才置 1。烧录/复位瞬间 MCU 悬空
+ *的 SCK 可能把 HX711 打入 power-down,首次读数未就绪导致 Get_Tare 超时返回、
+ *pi_weight 保持 0;此时若继续用 pi_weight=0 计算重量,会把偏移二进制中点
+ *0x800000(=8388608)当成重量,换算后恰好 ≈26495(用户观察到的"开机净重 27000")。
+ *pi_weight=0 对有效偏移二进制读数不可能出现,以此作为"皮重未就绪"的可靠判据*/
+static volatile uint8_t pi_ready = 0;
 
 void HX711_Data_Out(void)
 {
@@ -32,7 +38,10 @@ void HX711_Data_In(void)
 	GPIO_InitTypeDef GPIO_InitStruct = {0};
 	GPIO_InitStruct.Pin = GPIO_PIN_9;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  /*DOUT 加内部上拉:断线/未接传感器时引脚稳定读高电平("未就绪"),
+   *走超时判定路径;悬空(NOPULL)时电平漂浮,会被误判为数据就绪,
+   *移入垃圾数据并清零故障计数,导致断线后十几秒才停机*/
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 }
 
@@ -92,6 +101,28 @@ uint32_t Read_HX711(void)
 	HAL_GPIO_WritePin(GPIOB,GPIO_PIN_8,GPIO_PIN_RESET);//HX711_SCK=0; 
 	delay_us(1);  
 	taskEXIT_CRITICAL();
+	/*数据合理性校验:24 位全 0/全 1(±满量程)在静置称重下不可能出现,
+	 *是 DOUT 对地/对电源短路的特征,按无效样本计入故障,不计入滤波*/
+	if((value == 0x00000000u) || (value == 0x00FFFFFFu))
+	{
+		hx711_fault_cnt++;
+		return HX711_READ_TIMEOUT;
+	}
+	/*存在性校验(数据手册:25 个时钟后启动下一次转换,DOUT 应回高电平"未就绪"):
+	 *真实芯片在第 25 个脉冲后 DOUT 立即回高;对地短路/DOUT 未接时保持低电平。
+	 *等待窗口 5ms,真实芯片首查即命中,几乎不增加耗时*/
+	{
+		uint8_t dout_high = 0;
+		for(uint8_t k = 0; k < 50u; k++){
+			if(HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_9)){ dout_high = 1; break; }
+			delay_us(100);
+		}
+		if(!dout_high)
+		{
+			hx711_fault_cnt++;
+			return HX711_READ_TIMEOUT;
+		}
+	}
 	value = value^0x800000;
 	hx711_fault_cnt = 0;    /*读到有效数据,清除故障计数*/
 	return value;
@@ -120,11 +151,21 @@ void Get_Tare(void)//获取皮重
 		temp_aa += buffer[i];
 	}
 	pi_weight=temp_aa/(MEDIAN_LEN - 2)+ZEROSTATE;
+	pi_ready = 1;    /*皮重已成功获取,Get_Weight 才允许开始更新重量*/
+}
+
+uint8_t HX711_TareReady(void)
+{
+	return pi_ready;
 }
 
 void Get_Weight()	  //获取被测物体重量
 {
 	uint32_t get,aa;
+	/*皮重未就绪(开机皮重未成功获取/传感器尚在恢复):不更新重量,weight 保持 0,
+	 *防止 pi_weight=0 时把 0x800000 偏置误算成 ≈27000 的假净重。
+	 *皮重重试由 HX711weightTask 负责(HX711_TareReady() 为假时持续调用 Get_Tare)*/
+	if(!pi_ready)return;
 	for(uint8_t i=0;i<MEDIAN_LEN;i++){
 		get=Read_HX711();
 		if(get == HX711_READ_TIMEOUT)return;   /*超时:本次不更新重量,保持上次值*/

@@ -26,6 +26,16 @@ EventRecorderStub.scvd
 
 # CLI 构建/烧录日志
 *.log
+*_log.txt
+
+# ===== SquareLine Studio =====
+# 工程缓存目录不入库;F4_LCD_UI_SS 为正式界面工程,整体入库
+F4_LCD_UI_SS/cache/
+
+# 历史草稿工程,不入库(仅本机保留)
+llleeeooo/
+peiliaohmi/
+.screenshots/
 
 # ===== 重复副本，不入库 =====
 2026T - 副本/

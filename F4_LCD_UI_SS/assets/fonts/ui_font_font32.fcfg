@@ -1,0 +1,16 @@
+{
+  "codename": "font32",
+  "ttf_path": "/assets/fonts/sourcehann_cn.ttf",
+  "bin_path": "/assets/fonts/ui_font_font32.bin",
+  "c_path": "/assets/fonts/ui_font_font32.c",
+  "cfg_path": "/assets/fonts/ui_font_font32.fcfg",
+  "size": 32,
+  "bpp": 4,
+  "letters": 5,
+  "ranges": [
+    "0x20-0x7f"
+  ],
+  "symbols": "",
+  "customparams": "--no-compress --no-prefilter",
+  "uploaded": false
+}

@@ -1,0 +1,16 @@
+{
+  "codename": "font20",
+  "ttf_path": "/assets/fonts/sourcehann_cn.ttf",
+  "bin_path": "/assets/fonts/ui_font_font20.bin",
+  "c_path": "/assets/fonts/ui_font_font20.c",
+  "cfg_path": "/assets/fonts/ui_font_font20.fcfg",
+  "size": 20,
+  "bpp": 4,
+  "letters": 5,
+  "ranges": [
+    "0x20-0x7f"
+  ],
+  "symbols": "配料重量目标实际状态开始停止完成待机运行稳定确失联故急添加中已方玉米豆粕预混保存并返回取消删除超出范围每总计设置输入",
+  "customparams": "--no-compress --no-prefilter",
+  "uploaded": false
+}
