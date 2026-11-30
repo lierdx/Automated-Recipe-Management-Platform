@@ -192,7 +192,59 @@ void OLED_ShowState(int a){
 	OLED_ShowChinese(128-16,0,21);
 	}else{
 	OLED_ShowChinese(128-16-16-16,0,23);
-	OLED_ShowChinese(128-16-16,0,25);		
+	OLED_ShowChinese(128-16-16,0,25);
 	}
+}
+
+/* ---------- 状态文本(与 F4 LCD 状态栏一致的措辞,右上角对齐) ----------
+ *新字库编号 35..65 见 font.h 尾部注释;待机(23/25)与运行中(17/19/21)沿用原字库。
+ *旧 OLED_ShowState 保留未删;新状态完整覆盖急停/故障/失联/超差等分支*/
+static void status_glyph(uint8_t *px, char num)
+{
+    OLED_ShowChinese(*px, 0, num);
+    *px = (uint8_t)(*px + 16);   /*每个字形 16px 宽*/
+}
+
+void OLED_ShowStatus(uint8_t st)
+{
+    uint8_t x;
+    switch (st)
+    {
+    case OLED_ST_ESTOP:          /*已急停*/
+        x = 128 - 48;
+        status_glyph(&x, 35); status_glyph(&x, 37); status_glyph(&x, 39);
+        break;
+    case OLED_ST_SENSOR:         /*秤异常(字库 49/51"称重"保留未用)*/
+        x = 128 - 48;
+        status_glyph(&x, 67); status_glyph(&x, 53); status_glyph(&x, 55);
+        break;
+    case OLED_ST_OVERDOSE:       /*超差*/
+        x = 128 - 32;
+        status_glyph(&x, 61); status_glyph(&x, 63);
+        break;
+    case OLED_ST_UNDERDOSE:      /*欠差*/
+        x = 128 - 32;
+        status_glyph(&x, 65); status_glyph(&x, 63);
+        break;
+    case OLED_ST_PEERLOST:       /*F4 失联:F/4 为 ASCII 字形,失联用新字库*/
+        x = 128 - 48;
+        OLED_ShowChar(x, 0, 'F');
+        OLED_ShowChar((uint8_t)(x + 8), 0, '4');
+        x = (uint8_t)(x + 16);
+        status_glyph(&x, 45); status_glyph(&x, 47);
+        break;
+    case OLED_ST_RUN:            /*运行中*/
+        x = 128 - 48;
+        status_glyph(&x, 17); status_glyph(&x, 19); status_glyph(&x, 21);
+        break;
+    case OLED_ST_DONE:           /*完成*/
+        x = 128 - 32;
+        status_glyph(&x, 57); status_glyph(&x, 59);
+        break;
+    default:                     /*待机*/
+        x = 128 - 32;
+        status_glyph(&x, 23); status_glyph(&x, 25);
+        break;
+    }
 }
 	

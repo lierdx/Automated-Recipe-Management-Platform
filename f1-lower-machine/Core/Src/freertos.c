@@ -50,9 +50,6 @@ extern uint32_t	pi_weight;		        //皮重
  * M3 上 32 位对齐访问本身原子,volatile 用于保证跨中断可见性 */
 volatile uint32_t showpiweight = 0;
 volatile uint32_t maxweight = 50u * WEIGHT_SCALE;
-volatile uint32_t sloweight = 10u * WEIGHT_SCALE;
-volatile uint8_t exit14 = 0;
-volatile uint8_t qupi = 0;
 volatile uint8_t kg = 0;
 char f1cbdata[7] = {0};   /*6 字节定长帧"w:9999"/"w:-999"最长 6 字符+NUL=7;
                            *grams 输出前钳位到 [-999,9999],格式化不会越界*/
@@ -66,6 +63,12 @@ volatile uint32_t last_tx_tick = 0;  /*最近一次自发帧发送起始节拍*/
 volatile uint8_t  link_up = 0;       /*F4 链路已建立(收到过有效帧且未超时)*/
 volatile uint8_t  comm_lost = 0;     /*运行中链路失联(e:2),心跳恢复后自动清除*/
 volatile uint8_t  topup_failed = 0;  /*补料超限仍欠差(f:3),收到 o: 命令后清除*/
+volatile uint8_t  tare_tx_req = 1;   /*皮重 t: 立即上报请求(上电首帧/手动去皮/换料/链路恢复置位)*/
+volatile uint8_t  drift_tx_req = 0;  /*漂移 d: 上报请求(零点追踪观察窗口结束置位)*/
+volatile uint8_t  overshot_latch = 0;/*超差锁存(f:4):实际重量超过 目标+正允差,已停止
+                                      *出料,红灯闪烁;仅 n: 换料或 o:1 重新投料清除*/
+volatile uint8_t  complete = 0;      /*配料完成标志(RGB 任务写,OLED 任务读):
+                                      *静置确认达标后置 1,容器移走/新投料/急停等清 0*/
 /*—— v2 多料号协议状态(RX ISR 写、任务读,M3 上 32 位对齐访问原子)——*/
 volatile uint8_t  cur_ing = 1;       /*当前料号 1~3,由 n: 帧选择;
                                       *换料时 RX 回调将当前重量记为皮重(showpiweight=weight),
@@ -89,7 +92,114 @@ volatile uint8_t  cur_ing = 1;       /*当前料号 1~3,由 n: 帧选择;
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
+/* ================= v2.1 参数块(Flash 掉电保持) =================
+ * F4 通过 p: 帧在线修改控制参数;落差补偿学习值随成功批次更新(参照 DOCX 6.3
+ * 二次学习算法)。RAM 副本为唯一生效值;变更后防抖 2s / 每累计 10 个学习样本,
+ * 在待机窗口写入 Flash 最后一页。上电校验 magic+版本+CRC,无效回退编译期默认。
+ * 页擦除会暂停全部任务约 20~40ms(代码自 Flash 执行),因此只允许在
+ * kg=0/未静置/无急停/无故障时落盘——此时泵已停,不会因停顿多出料。*/
+typedef struct {
+  uint32_t magic;         /*PARAMS_FLASH_MAGIC*/
+  uint16_t ver;           /*结构版本*/
+  uint16_t size;          /*sizeof(params_blk_t)*/
+  uint8_t  ratio;         /*快慢切换点百分比(p:1,DOCX 5.2: 85%~90% 可配置)*/
+  uint16_t zt_idle_s;     /*零点追踪空闲门槛秒(p:2)*/
+  uint16_t zt_window_s;   /*零点追踪观察窗口秒(p:3)*/
+  uint16_t pos_tol[3];    /*每料正允差 g(p:4/5/6)——超过 目标+正允差 = 超差(f:4)*/
+  uint16_t neg_tol[3];    /*每料负允差 g(p:7/8/9)——低于 目标-负允差 = 欠差补料*/
+  int16_t  est[3];        /*每料落差补偿学习值 g(可为负,钳位 ±EST_CLAMP_G)*/
+  uint16_t est_cnt[3];    /*每料已学习样本数*/
+  uint32_t crc;           /*CRC32(本结构其余字节)*/
+} params_blk_t;
 
+static params_blk_t par;                    /*生效副本(ISR p: 帧写、任务读;8/16 位对齐访问原子)*/
+static volatile uint8_t params_dirty = 0;   /*RAM 与 Flash 不一致,待落盘*/
+static uint32_t params_dirty_t0 = 0;        /*脏标记置位时刻(防抖基准)*/
+static uint16_t est_since_save = 0;         /*距上次落盘新增的学习样本数*/
+
+static void Params_Defaults(void)
+{
+  memset(&par, 0, sizeof(par));
+  par.magic = PARAMS_FLASH_MAGIC;
+  par.ver   = 1u;
+  par.size  = (uint16_t)sizeof(params_blk_t);
+  par.ratio = DEF_SWITCH_RATIO;
+  par.zt_idle_s   = DEF_ZT_IDLE_S;
+  par.zt_window_s = DEF_ZT_WINDOW_S;
+  for (uint32_t i = 0u; i < 3u; i++){
+    par.pos_tol[i] = 2u;    /*默认 ±2g,与 v2.0 固定容差行为一致*/
+    par.neg_tol[i] = 2u;
+  }
+}
+
+static uint32_t crc32_calc(const uint8_t *d, uint32_t n)
+{
+  uint32_t c = 0xFFFFFFFFu;
+  while (n-- != 0u){
+    c ^= *d++;
+    for (uint8_t i = 0u; i < 8u; i++){
+      c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+  }
+  return c;
+}
+
+/*上电加载:Flash 内容 magic/版本/CRC 全部合法才采用,且逐字段钳位防呆,
+ *坏值只影响对应字段(回退默认),不会让整个参数块失效*/
+static void Params_Load(void)
+{
+  Params_Defaults();
+  const params_blk_t *p = (const params_blk_t *)PARAMS_FLASH_ADDR;
+  params_blk_t tmp = *p;
+  if ((tmp.magic != PARAMS_FLASH_MAGIC) || (tmp.ver != 1u) || (tmp.size != (uint16_t)sizeof(params_blk_t))){
+    return;
+  }
+  uint32_t crc = tmp.crc;
+  tmp.crc = 0u;
+  if (crc32_calc((const uint8_t *)&tmp, (uint32_t)sizeof(tmp)) != crc){
+    return;
+  }
+  if ((tmp.ratio >= 50u) && (tmp.ratio <= 95u)) par.ratio = tmp.ratio;
+  if ((tmp.zt_idle_s >= 1u) && (tmp.zt_idle_s <= 3600u)) par.zt_idle_s = tmp.zt_idle_s;
+  if ((tmp.zt_window_s >= 1u) && (tmp.zt_window_s <= ZT_WINDOW_MAX)) par.zt_window_s = tmp.zt_window_s;
+  for (uint32_t i = 0u; i < 3u; i++){
+    if (tmp.pos_tol[i] <= 999u) par.pos_tol[i] = tmp.pos_tol[i];
+    if (tmp.neg_tol[i] <= 999u) par.neg_tol[i] = tmp.neg_tol[i];
+    if ((tmp.est[i] >= -EST_CLAMP_G) && (tmp.est[i] <= EST_CLAMP_G)) par.est[i] = tmp.est[i];
+    if (tmp.est_cnt[i] <= 999u) par.est_cnt[i] = tmp.est_cnt[i];
+  }
+}
+
+/*落盘:擦最后一页并整块回写。返回 1 成功;失败时调用方保留脏标记重试(≤3 次)。
+ *中途掉电只会留下 CRC 不完整的页,下次上电自动回退默认值,不会损坏固件区*/
+static uint8_t Params_Store(void)
+{
+  par.crc = 0u;
+  par.crc = crc32_calc((const uint8_t *)&par, (uint32_t)sizeof(par));
+  uint8_t ok = 1u;
+  if (HAL_FLASH_Unlock() != HAL_OK){
+    return 0u;
+  }
+  FLASH_EraseInitTypeDef eb;
+  uint32_t erase_err = 0u;
+  eb.TypeErase  = FLASH_TYPEERASE_PAGES;
+  eb.PageAddress = PARAMS_FLASH_ADDR;
+  eb.NbPages    = 1u;
+  if (HAL_FLASHEx_Erase(&eb, &erase_err) != HAL_OK){
+    ok = 0u;
+  } else {
+    const uint16_t *src = (const uint16_t *)&par;
+    uint32_t hw = ((uint32_t)sizeof(par) + 1u) / 2u;   /*半字编程,向上取整*/
+    for (uint32_t i = 0u; (i < hw) && (ok != 0u); i++){
+      if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD,
+                            PARAMS_FLASH_ADDR + (i * 2u), src[i]) != HAL_OK){
+        ok = 0u;
+      }
+    }
+  }
+  (void)HAL_FLASH_Lock();
+  return ok;
+}
 /* USER CODE END Variables */
 /* Definitions for RGBLEDTask */
 osThreadId_t RGBLEDTaskHandle;
@@ -139,7 +249,7 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
   */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
-
+  Params_Load();   /*上电加载参数块(无效则用编译期默认值)*/
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */
@@ -213,11 +323,13 @@ void RGBLEDStartTask(void *argument)
 
 	uint32_t light = 1000;
 	/*静置确认状态(任务内私有,ISR 不访问):
-	 *到达目标先关泵静置 SETTLE_TIME_MS,稳定后按容差判定完成/补料(测试规范 DISP-004 注)*/
+	 *到达预关断点先关泵静置 SETTLE_TIME_MS,稳定后按每料允差判定完成/补料/超差*/
 	uint8_t  settling = 0;
 	uint32_t settle_t0 = 0;
 	uint8_t  topup_cnt = 0;   /*本次配料已补料次数*/
-	uint8_t  complete = 0;    /*配料完成,绿灯闪烁直到开始新投料或容器移走*/
+	/*complete:配料完成标志已提升为文件级全局(见文件头),OLED 状态文本需要读取*/
+	int32_t  close_ing = 0;   /*关泵时刻的本料累计——落差补偿学习基准(DOCX 6.3)*/
+	uint8_t  save_fail = 0;   /*参数落盘连续失败计数*/
   for(;;)
   {
 		uint32_t now = HAL_GetTick();
@@ -228,11 +340,36 @@ void RGBLEDStartTask(void *argument)
 		int32_t net = (int32_t)weight - (int32_t)showpiweight;
 		/*本料累计重量 = 净重(n: 换料即去皮,净重已从本料 0 起算)*/
 		int32_t ing = net;
-		int32_t tol = (int32_t)(COMPLETE_TOL_G * WEIGHT_SCALE);
+		/*当前料的允差与切换/预关断点(每料独立,F4 可用 p: 帧修改):
+		 *切换点 sp      = 目标 × ratio%        (p:1,DOCX 5.2: 85%~90%)
+		 *预关断 pre_off = 目标 - est            (落差补偿,est 可为负=延后关泵)
+		 *正允差 pos_tol = p:4/5/6(克);负允差 neg_tol = p:7/8/9(克)
+		 *est 仅在学满 EST_MIN_SAMPLES 个样本后启用,pre_off 不低于 sp
+		 *(est 正值过大时不允许在快速段就关泵,小目标下学习会自动把 est 拉回)*/
+		uint8_t mi = ((cur_ing >= 1u) && (cur_ing <= 3u)) ? (uint8_t)(cur_ing - 1u) : 0u;
+		int32_t pos_tol = (int32_t)par.pos_tol[mi] * (int32_t)WEIGHT_SCALE;
+		int32_t neg_tol = (int32_t)par.neg_tol[mi] * (int32_t)WEIGHT_SCALE;
+		int32_t sp      = (int32_t)((uint32_t)maxweight * par.ratio / 100u);
+		int32_t est_cnt = 0;
+		if (par.est_cnt[mi] >= EST_MIN_SAMPLES){
+			est_cnt = (int32_t)par.est[mi] * (int32_t)WEIGHT_SCALE;
+		}
+		int32_t pre_off = maxweight - est_cnt;
+		if (pre_off < sp) pre_off = sp;
 
 		if (cur_ing != prev_ing){
 			prev_ing = cur_ing;
 			settling = 0; complete = 0; topup_cnt = 0; topup_failed = 0;
+		}
+		/*参数/学习值落盘:仅在完全待机窗口执行(页擦除会停所有任务 20~40ms,
+		 *投料中执行会让泵多出料),且带 2s 防抖;连续失败 3 次放弃本轮*/
+		if (params_dirty && (kg == 0) && !settling && !estop && !HX711_FaultActive()
+		    && ((now - params_dirty_t0) >= PARAMS_SAVE_DEBOUNCE_MS)){
+			if (Params_Store() == 1u){
+				params_dirty = 0; save_fail = 0;
+			} else if (++save_fail >= 3u){
+				save_fail = 0; params_dirty = 0;
+			}
 		}
 		/*料号 LED(PB12=料1,PB13=料2,PB14=料3):投料中对应料号点亮,无 PWM,
 		 *仅在状态变化时写 GPIO*/
@@ -282,44 +419,79 @@ void RGBLEDStartTask(void *argument)
 
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
 			kg = 0; settling = 0; complete = 0;
-		}else if(ing > maxweight + tol){
-			/*超差超重:红灯(容差内的过冲不算,由静置确认判定)*/
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 1000);
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
-
+		}else if(overshot_latch || (ing > maxweight + pos_tol)){
+			/*超差:实际重量超过 目标+正允差。立即停止出料并锁存,红灯闪烁
+			 *(与完成绿灯闪烁同一写法),直到 F4 发 n: 换料或 o:1 重新投料;
+			 *同时以 f:4 上报。允差内的过冲不触发,由静置确认判定*/
+			if(!overshot_latch){
+				overshot_latch = 1;
+			}
+			kg = 0; settling = 0; complete = 0; topup_cnt = 0;
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-			kg = 0; settling = 0; complete = 0;
-		}else if(kg){
-			/*投料中:到达目标立即关泵进入静置,不再依赖单个瞬时值判完成*/
-			complete = 0;
-			if(ing >= maxweight){
-				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-				kg = 0; settling = 1; settle_t0 = now;
-			}else if(maxweight - ing < sloweight){
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 500);
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 1000);
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
-
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 900);
+			if(light > 500){
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 1000);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
 			}else{
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 1000);
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 1000);
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 0);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
+			}
+			if(light-- == 0)light = 1000;
+		}else if(kg){
+			/*投料中:预关断点(目标-est)到达即关泵进入静置,不再依赖单个瞬时值判完成*/
+			complete = 0;
+			if(ing >= pre_off){
+				/*预关断(落差补偿):est 有效时提前(est>0)/延后(est<0)关泵;
+				 *记录关泵时刻累计,静置终值-关泵值 = 本次实际落差,完成时学习*/
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
+				kg = 0; settling = 1; settle_t0 = now; close_ing = ing;
+			}else if((topup_cnt > 0) || (ing >= sp)){
+				/*慢速段:到达切换点(目标×ratio%)或补料重投(补料恒为慢速)→黄+中速泵*/
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 500);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 1000);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
 
-			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 1000);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 900);
+			}else{
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 1000);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 1000);
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
+
+				__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 1000);
 			}
 		}else if(settling){
-			/*静置确认:输出保持关闭,SETTLE_TIME_MS 后按容差判定*/
+			/*静置确认:输出保持关闭,SETTLE_TIME_MS 后按每料允差判定*/
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 500);
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 1000);
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
 			if((now - settle_t0) >= SETTLE_TIME_MS){
 				settling = 0;
-				if(ing >= maxweight - tol){
-					/*稳定后达标(含容差内欠差):完成*/
+				if(ing > maxweight + pos_tol){
+					/*静置后超差(落差晚到越过正允差):锁存超差,f:4,红灯闪*/
+					overshot_latch = 1;
+				}else if(ing >= maxweight - neg_tol){
+					/*稳定后在允差带内[目标-负允差, 目标+正允差]:完成。
+					 *落差学习:over = 终值-关泵值,可为负(关泵偏晚/落料回落);
+					 *EWMA α=3/10,离群值(|over|>EST_CLAMP_G)丢弃;
+					 *每 EST_SAVE_EVERY 个样本请求一次 Flash 落盘*/
 					complete = 1; topup_cnt = 0; light = 1000;
+					int32_t over_g = (ing - close_ing) / (int32_t)WEIGHT_SCALE;
+					if((over_g <= EST_CLAMP_G) && (over_g >= -EST_CLAMP_G)){
+						if(par.est_cnt[mi] < 999u) par.est_cnt[mi]++;
+						if(par.est_cnt[mi] == 1u){
+							par.est[mi] = (int16_t)over_g;
+						}else{
+							par.est[mi] = (int16_t)(par.est[mi] +
+								((over_g - par.est[mi]) * EST_ALPHA_NUM) / EST_ALPHA_DEN);
+						}
+						est_since_save++;
+						if(est_since_save >= EST_SAVE_EVERY){
+							est_since_save = 0;
+							params_dirty = 1; params_dirty_t0 = now;
+						}
+					}
 				}else if(++topup_cnt > TOPUP_MAX){
 					/*多次补料仍欠差:置欠差故障,红灯锁定,等 F4 重新下发 o: 命令清除*/
 					topup_failed = 1;
@@ -338,7 +510,7 @@ void RGBLEDStartTask(void *argument)
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
 		}else if(complete){
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-			if(ing < maxweight - tol){
+			if(ing < maxweight - neg_tol){
 				/*容器移走:退出完成显示回到待机*/
 				complete = 0; topup_cnt = 0;
 			}else{
@@ -354,9 +526,9 @@ void RGBLEDStartTask(void *argument)
 				if(light-- == 0)light = 1000;
 			}
 		}else{
-			/*待机(kg=0,未完成,无故障):保持原有显示——接近目标黄/否则白,不输出*/
+			/*待机(kg=0,未完成,无故障):接近切换点黄/否则白,不输出*/
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-			if(maxweight - ing < sloweight){
+			if(ing >= sp){
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 500);
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 1000);
 			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
@@ -413,7 +585,21 @@ void OLEDStartTask(void *argument)
   {
 		OLED_Clear();
 		OLED_ShowUi();
-		OLED_ShowState(kg);
+		/*状态文本:与 F4 LCD 状态栏一致的措辞(≤3 汉字),优先级对齐
+		 *(急停>秤异常>超差>欠差>F4 失联>运行中>完成>待机)。
+		 *断链(运行中失联与链路未建立)统一显示"F4失联"*/
+		{
+			uint8_t ost;
+			if (estop)                    ost = OLED_ST_ESTOP;
+			else if (HX711_FaultActive()) ost = OLED_ST_SENSOR;
+			else if (overshot_latch)      ost = OLED_ST_OVERDOSE;
+			else if (topup_failed)        ost = OLED_ST_UNDERDOSE;
+			else if (!link_up)            ost = OLED_ST_PEERLOST;
+			else if (kg)                  ost = OLED_ST_RUN;
+			else if (complete)            ost = OLED_ST_DONE;
+			else                          ost = OLED_ST_IDLE;
+			OLED_ShowStatus(ost);
+		}
 		OLED_ShowWeightj(weight-showpiweight);
 		OLED_ShowWeightm(maxweight);
 		OLED_ShowWeightp(showpiweight);
@@ -458,16 +644,17 @@ void connectF4Task0(void *argument)
 		HAL_UART_Transmit(&huart2,(uint8_t*)f1cbdata,6,0xFF);
 
 		/*—— v2 状态回报帧(变化时才发,每类一帧,6 字节 NUL 填充)——
-		 * f:<n> 故障码:1=称重异常 2=主控失联 3=欠差锁定(急停走 e: 独立上报)
+		 * f:<n> 故障码:1=称重异常 2=主控失联 3=欠差锁定 4=超差锁定(急停走 e: 独立上报)
 		 * e:<0/1> 急停状态回报(1=已触发锁存,0=已复位)
 		 * k:<0/1> 运行状态回报(与 kg 一致)
 		 * r:<i>   当前料号回报(1~3)
 		 *初始值 0xFF:首次循环必发一轮,让 F4 上电即知 F1 全部状态*/
 		static uint8_t prev_f = 0xFFu, prev_e = 0xFFu, prev_k = 0xFFu, prev_r = 0xFFu;
 		uint8_t fault = 0;
-		if(HX711_FaultActive()) fault = F1_FAULT_SENSOR;    /*1*/
-		else if(comm_lost)      fault = F1_FAULT_LINK;      /*2*/
-		else if(topup_failed)   fault = F1_FAULT_UNDERDOSE; /*3*/
+		if(HX711_FaultActive()) fault = F1_FAULT_SENSOR;     /*1*/
+		else if(comm_lost)      fault = F1_FAULT_LINK;       /*2*/
+		else if(overshot_latch) fault = F1_FAULT_OVERDOSE;   /*4*/
+		else if(topup_failed)   fault = F1_FAULT_UNDERDOSE;  /*3*/
 		if(fault != prev_f){
 			prev_f = fault;
 			memset(f1cbdata, 0, sizeof(f1cbdata));
@@ -496,6 +683,50 @@ void connectF4Task0(void *argument)
 			last_tx_tick = HAL_GetTick();
 			HAL_UART_Transmit(&huart2,(uint8_t*)f1cbdata,6,0xFF);
 		}
+
+		/*—— v2.2 皮重/漂移回报 t:/d: ——
+		 * t:<±g> 皮重(整数克):去皮/换料/链路恢复事件置位 tare_tx_req 立即发;
+		 *   零点追踪并入时按克粒度变化且距上次 ≥1s 才发(追踪为 0.5g/min 慢调,不刷屏)
+		 * d:<±0.1g> 零点漂移:每个追踪观察窗口结束发一帧(drift_tx_req);
+		 *   平时变化 ≥0.2g 且 ≥500ms 才发;投料中漂移不变,不产生帧
+		 * 6 字节帧限制:t 最大 ±9999 克,d 最大 ±999(=±99.9g)*/
+		{
+			static int32_t  prev_t_g  = 0x7FFFFFFF;   /*哨兵:上电必发一帧*/
+			static int32_t  prev_d10  = 0x7FFFFFFF;
+			static uint32_t t_last = 0, d_last = 0;
+			uint32_t now = HAL_GetTick();
+			int32_t t_g, d10;
+
+			taskENTER_CRITICAL();   /*weight/showpiweight 跨任务读:成对取快照*/
+			t_g = (int32_t)showpiweight / (int32_t)WEIGHT_SCALE;
+			d10 = ((int32_t)weight - (int32_t)showpiweight) * 10 / (int32_t)WEIGHT_SCALE;
+			taskEXIT_CRITICAL();
+			if(t_g > 9999)  t_g = 9999;
+			if(d10 > 999)   d10 = 999;
+			if(d10 < -999)  d10 = -999;
+
+			if(tare_tx_req ||
+			   ((t_g != prev_t_g) && ((now - t_last) >= 1000u))){
+				tare_tx_req = 0;
+				prev_t_g = t_g;
+				t_last = now;
+				memset(f1cbdata, 0, sizeof(f1cbdata));
+				snprintf(f1cbdata, sizeof(f1cbdata), "t:%d", (int)t_g);
+				last_tx_tick = HAL_GetTick();
+				HAL_UART_Transmit(&huart2,(uint8_t*)f1cbdata,6,0xFF);
+			}
+			if(drift_tx_req ||
+			   (((d10 - prev_d10) >= 2 || (prev_d10 - d10) >= 2) &&
+			    ((now - d_last) >= 500u))){
+				drift_tx_req = 0;
+				prev_d10 = d10;
+				d_last = now;
+				memset(f1cbdata, 0, sizeof(f1cbdata));
+				snprintf(f1cbdata, sizeof(f1cbdata), "d:%d", (int)d10);
+				last_tx_tick = HAL_GetTick();
+				HAL_UART_Transmit(&huart2,(uint8_t*)f1cbdata,6,0xFF);
+			}
+		}
     osDelay(100);
 //		if(kg){
 //			if(weight < maxweight)weight++;
@@ -520,6 +751,7 @@ void HX711weightStartTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
+		uint32_t now = HAL_GetTick();
 		/*皮重未就绪(开机皮重未成功获取/传感器尚在恢复):持续重试取皮重,
 		 *成功前 Get_Weight 不更新重量(pi_ready 拦截),避免 pi_weight=0 把
 		 *0x800000 偏置误算成 ≈27000 的假净重。芯片未就绪时 Read_HX711 的
@@ -531,10 +763,73 @@ void HX711weightStartTask(void *argument)
 			Get_Weight();
 		}
 	//	fanl_Weight();
-		if(qupi){
-			showpiweight = 0;
-			Get_Tare();
-			qupi = 0;
+		/*零点追踪(蠕变/温漂慢补偿,DOCX 5.2):仅在空秤待机时把皮重朝实测值
+		 *限速靠拢(ZT_RATE_GPM_X10×0.1g/min),OLED 净重同步变化。防误判四重门:
+		 * 1) 未投料(kg=0)且传感器/皮重正常;
+		 * 2) 净重绝对值 < ZT_DRIFT_LIMIT_CNT(2g)——残留料/手扶秤永不追踪;
+		 * 3) 连续空闲 par.zt_idle_s 秒(p:2)后才启动;
+		 * 4) 观察窗口 par.zt_window_s 秒(p:3)内波动 ≤ ZT_STABLE_BAND_CNT——
+		 *    振动/触碰期重新计时。
+		 *限速保证误判时读数每分钟最多变化 0.5g,操作员可发现并手动去皮(PC14,
+		 *手动去皮优先级高于追踪)。追踪只调 showpiweight(克域皮重),不动
+		 *pi_weight(ADC 域偏置),Get_Tare 流程不受影响*/
+		{
+			static uint32_t zt_last_s = 0;    /*窗口采样节拍(1s 一拍)*/
+			static uint32_t zt_idle_t0 = 0;   /*连续空闲起始时刻*/
+			static uint16_t zt_win[ZT_WINDOW_MAX];   /*窗口内 |净重| 样本*/
+			static uint8_t  zt_win_len = 0, zt_win_idx = 0;
+			static int32_t  zt_acc_mg = 0;    /*追踪量累积(mg),满 1 个内部计数调整 1 步*/
+			if(!HX711_TareReady()){
+				zt_idle_t0 = now; zt_win_len = 0; zt_win_idx = 0;
+			}else if((kg == 0) && !HX711_FaultActive()){
+				int32_t znet = (int32_t)weight - (int32_t)showpiweight;
+				uint32_t zabs = (znet >= 0) ? (uint32_t)znet : (uint32_t)(-znet);
+				if(zabs > ZT_DRIFT_LIMIT_CNT){
+					/*非空秤(残留料/载荷):重置空闲计时与观察窗,绝不追踪*/
+					zt_idle_t0 = now; zt_win_len = 0; zt_win_idx = 0;
+				}else if((now - zt_idle_t0) < ((uint32_t)par.zt_idle_s * 1000u)){
+					/*空闲门槛未满:仅等待*/
+				}else if((now - zt_last_s) >= 1000u){
+					zt_last_s = now;
+					zt_win[zt_win_idx] = (uint16_t)zabs;
+					zt_win_idx = (uint8_t)((zt_win_idx + 1u) % ZT_WINDOW_MAX);
+					if(zt_win_len < ZT_WINDOW_MAX) zt_win_len++;
+					uint8_t need = (par.zt_window_s <= ZT_WINDOW_MAX)
+					             ? (uint8_t)par.zt_window_s : (uint8_t)ZT_WINDOW_MAX;
+					if(zt_win_len >= need){
+						uint16_t zmx = 0u, zmn = 0xFFFFu;
+						for(uint8_t zi = 0; zi < need; zi++){
+							if(zt_win[zi] > zmx) zmx = zt_win[zi];
+							if(zt_win[zi] < zmn) zmn = zt_win[zi];
+						}
+						if((uint32_t)(zmx - zmn) <= ZT_STABLE_BAND_CNT){
+							/*空秤且稳定:皮重限速朝实测值靠拢,净重趋向 0*/
+							zt_acc_mg += (int32_t)((uint32_t)ZT_RATE_GPM_X10 * 100u / 60u);
+							int32_t count_mg = (int32_t)(1000u / WEIGHT_SCALE);
+							if(zt_acc_mg >= count_mg){
+								zt_acc_mg -= count_mg;
+								/*showpiweight 亦被 RX ISR(n: 换料)写:RMW 加临界区保护,
+								 *避免换料瞬间丢失/覆盖一次追踪步进*/
+								taskENTER_CRITICAL();
+								if(znet > 0){
+									showpiweight++;
+								}else if((znet < 0) && (showpiweight > 0u)){
+									showpiweight--;   /*防 uint32 下溢*/
+								}
+								taskEXIT_CRITICAL();
+							}
+						}else{
+							/*窗口内不稳定(振动/触碰):重新计时*/
+							zt_idle_t0 = now; zt_win_len = 0; zt_win_idx = 0;
+						}
+						/*观察窗口判定完成:上报一帧当前漂移 d:(F4 Screen5 显示)*/
+						drift_tx_req = 1;
+					}
+				}
+			}else{
+				/*投料中/传感器故障:复位空闲状态*/
+				zt_idle_t0 = now; zt_win_len = 0; zt_win_idx = 0;
+			}
 		}
 		/*HX711 失联(连续超时)时立即停止给料输出,防止无称重反馈下持续出料。
 		 *依据《测试文档规范》WEIGHT-005/异常恢复测试条目;故障期间重量保持
@@ -583,6 +878,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size){
             last_rx_tick = now;
             link_up = 1;
             comm_lost = 0;   /*心跳恢复:自动解除链路失联故障(e:0 通知 F4)*/
+            tare_tx_req = 1; /*恢复即补发一帧皮重,F4 重连后立即有值*/
         }
         else if (valid && link_up && (f4cbdata[0] == 'w') && ui_digits_only(&f4cbdata[2]))
         {
@@ -593,36 +889,80 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size){
         }
         else if (valid && link_up && (f4cbdata[0] == 's') && ui_digits_only(&f4cbdata[2]))
         {
-            /*"s:"慢速阈值帧(F4 当前不发送,保留分支);单位与"w:"一致按克换算*/
+            /*"s:"慢速阈值帧:已被 p:1 参数化切换点取代,分支保留仅刷新链路,
+             *不再改变控制量(F4 从无发送方,行为无影响)*/
             last_rx_tick = now;
-            sloweight = (uint32_t)atoi(&f4cbdata[2]) * WEIGHT_SCALE;
         }
         else if (valid && link_up && (f4cbdata[0] == 'o') &&
                  ((f4cbdata[2] == '0') || (f4cbdata[2] == '1')))
         {
             last_rx_tick = now;
             /*急停按下期间 o:1 不生效;o:0 是安全方向总是接受。
-             *o: 命令同时解除欠差故障锁定(操作员重新确认)*/
+             *o: 命令同时解除欠差故障锁定;o:1 重新投料同时解除超差锁存
+             *(操作员确认——如需先移走超出部分,由操作流程保证)*/
             if ((f4cbdata[2] == '0') || !estop)
             {
                 kg = (f4cbdata[2] == '1') ? 1u : 0u;
                 topup_failed = 0;
+                if (f4cbdata[2] == '1'){ overshot_latch = 0; }
             }
         }
         else if (valid && link_up && (f4cbdata[0] == 'n') && ui_digits_only(&f4cbdata[2]))
         {
             /*"n:"料号选择帧(v2):i=1~3。收到后换料:当前重量记为皮重——
              *净重显示、w: 上报、投料判定全部从本料 0 起算(操作员要求);
-             *正在投料则立即停止——选料即切换批次,旧料输出不应延续*/
+             *正在投料则立即停止——选料即切换批次,旧料输出不应延续;
+             *同时清除上一料的超差/欠差锁存(新批次从干净状态开始)*/
             last_rx_tick = now;
             uint32_t ing_no = (uint32_t)atoi(&f4cbdata[2]);
             if ((ing_no >= 1u) && (ing_no <= 3u))
             {
                 cur_ing = (uint8_t)ing_no;
                 showpiweight = weight;   /*换料即去皮:上次料的累计并入皮重*/
+                tare_tx_req = 1;         /*换料即去皮:皮重变化,立即上报 t:*/
                 kg = 0;
                 topup_failed = 0;
+                overshot_latch = 0;
             }
+        }
+        else if (valid && link_up && (f4cbdata[0] == 'p') && (f4cbdata[3] != '\0') &&
+                 ui_digits_only(&f4cbdata[2]))
+        {
+            /*"p:"参数帧(v2.1):p:<参数号 1 位><数值 1~3 位>,6 字节定长。
+             *参数号:1=快慢切换点百分比(50~95,DOCX 5.2: 85%~90%)
+             *        2=零点追踪空闲门槛秒(1~3600)
+             *        3=零点追踪观察窗口秒(1~60)
+             *        4/5/6=料1/2/3 正允差 g(0~999)
+             *        7/8/9=料1/2/3 负允差 g(0~999)
+             *超范围/未知参数号整帧丢弃不生效;合法值立即生效并防抖落盘 Flash。
+             *原 s: 慢速阈值帧已被 p:1 取代(F4 从无发送方,删除无行为影响)*/
+            last_rx_tick = now;
+            const char *ps = &f4cbdata[2];
+            uint32_t pidx = (uint32_t)(ps[0] - '0');
+            uint32_t pval = (uint32_t)atoi(&ps[1]);
+            uint8_t pok = 1u;
+            switch (pidx)
+            {
+            case 1u:
+                if ((pval >= 50u) && (pval <= 95u)) par.ratio = (uint8_t)pval; else pok = 0u;
+                break;
+            case 2u:
+                if ((pval >= 1u) && (pval <= 3600u)) par.zt_idle_s = (uint16_t)pval; else pok = 0u;
+                break;
+            case 3u:
+                if ((pval >= 1u) && (pval <= ZT_WINDOW_MAX)) par.zt_window_s = (uint16_t)pval; else pok = 0u;
+                break;
+            case 4u: case 5u: case 6u:
+                if (pval <= 999u) par.pos_tol[pidx - 4u] = (uint16_t)pval; else pok = 0u;
+                break;
+            case 7u: case 8u: case 9u:
+                if (pval <= 999u) par.neg_tol[pidx - 7u] = (uint16_t)pval; else pok = 0u;
+                break;
+            default:
+                pok = 0u;
+                break;
+            }
+            if (pok != 0u){ params_dirty = 1; params_dirty_t0 = now; }
         }
         else if (valid && link_up && (f4cbdata[0] == 'e') && ui_digits_only(&f4cbdata[2]))
         {
@@ -661,15 +1001,15 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
     static uint32_t last_tick_pa0 = 0;
     static uint32_t last_tick_pc14 = 0;
     if(GPIO_Pin == GPIO_PIN_14){
+        /*PC14 手动去皮(单次按下即生效):当前总重量记为皮重——
+         *净重(OLED/串口/投料判定)立刻归零,与 n: 换料即去皮同一语义。
+         *保留 50ms 软消抖;weight 为 32 位对齐读取,ISR 中直接赋值原子安全。
+         *与零点追踪写同一变量:按下瞬间即覆盖追踪的缓慢调整*/
         uint32_t now = HAL_GetTick();
         if((now - last_tick_pc14) >= 50u){
             last_tick_pc14 = now;
-            exit14++;
-            if(exit14 == 1)qupi = 1;
-            if(exit14 == 2){
-                showpiweight = weight;
-                exit14 = 0;
-            }
+            showpiweight = weight;
+            tare_tx_req = 1;         /*手动去皮:皮重变化,立即上报 t:*/
         }
     }
     if(GPIO_Pin == GPIO_PIN_0){

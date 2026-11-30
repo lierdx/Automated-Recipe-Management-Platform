@@ -20,15 +20,18 @@ extern lv_obj_t * ui_s3_error;
 extern lv_obj_t * ui_s3_input;
 extern lv_obj_t * ui_s3_btn_cancel;
 extern lv_obj_t * ui_s3_btn_cancel_label;
-extern lv_obj_t * ui_s3_btn_ok;
-extern lv_obj_t * ui_s3_btn_ok_label;
 extern lv_obj_t * ui_s3_keyboard;
 extern lv_obj_t * ui_estop_btn3;
 extern lv_obj_t * ui_estop_btn3_label;
+extern lv_obj_t * ui_s3_btn_set;
+extern lv_obj_t * ui_s3_btn_set_label;
 
 void ui_Screen3_screen_init(void);
 
 void ui_Screen3_open(uint8_t idx);
+void ui_Screen3_open_param(uint8_t pid);
+void ui_Screen3_set_src(uint8_t scr);
+uint8_t ui_Screen3_get_src(void);
 uint8_t ui_Screen3_confirm(void);
 
 #ifdef __cplusplus

@@ -33,6 +33,8 @@ extern lv_obj_t * ui_s2_btn_cancel;
 extern lv_obj_t * ui_s2_btn_cancel_label;
 extern lv_obj_t * ui_estop_btn2;
 extern lv_obj_t * ui_estop_btn2_label;
+extern lv_obj_t * ui_s2_btn_set1;
+extern lv_obj_t * ui_s2_btn_set1_label;
 
 void ui_Screen2_screen_init(void);
 

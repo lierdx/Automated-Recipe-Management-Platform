@@ -49,6 +49,8 @@ extern lv_obj_t * ui_btn_stop;
 extern lv_obj_t * ui_btn_stop_label;
 extern lv_obj_t * ui_estop_btn1;
 extern lv_obj_t * ui_estop_btn1_label;
+extern lv_obj_t * ui_s1_btn_set;
+extern lv_obj_t * ui_s1_btn_set_label;
 
 void ui_Screen1_screen_init(void);
 

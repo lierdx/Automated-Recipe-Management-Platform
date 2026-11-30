@@ -43,6 +43,18 @@ void OLED_ShowNum(uint8_t x, uint8_t y, int32_t num);
 void OLED_ShowFloat(uint8_t x, uint8_t y, float f, uint8_t decimals);
 void OLED_ShowChinese(uint8_t x, uint8_t y,char num);
 void OLED_ShowState(int a);
+/* ---- 状态文本(OLED_ShowStatus):与 F4 LCD 状态栏一致的措辞,右上角对齐 ----
+ *宽度限制:最多 3 个汉字(48px)或 6 个 ASCII 字符。
+ *优先级由调用方决定,建议顺序:急停>秤异常>超差>欠差>F4失联>运行中>完成>待机 */
+#define OLED_ST_ESTOP      0u  /*已急停*/
+#define OLED_ST_SENSOR     1u  /*秤异常(HX711 故障)*/
+#define OLED_ST_OVERDOSE   2u  /*超差(超过 目标+正允差,已锁存停机)*/
+#define OLED_ST_UNDERDOSE  3u  /*欠差(补料超限仍欠差,已锁存)*/
+#define OLED_ST_PEERLOST   4u  /*F4 失联(链路未建立/运行中断链;F4 屏对应文本为"F1 失联")*/
+#define OLED_ST_RUN        5u  /*运行中*/
+#define OLED_ST_DONE       6u  /*完成(本料配料结束)*/
+#define OLED_ST_IDLE       7u  /*待机*/
+void OLED_ShowStatus(uint8_t st);
 void OLED_ShowWeightj(uint32_t num);
 void OLED_ShowWeightm(uint32_t num);
 void OLED_ShowWeightp(uint32_t num);

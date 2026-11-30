@@ -30,6 +30,8 @@ lv_obj_t * ui_s2_btn_cancel = NULL;
 lv_obj_t * ui_s2_btn_cancel_label = NULL;
 lv_obj_t * ui_estop_btn2 = NULL;
 lv_obj_t * ui_estop_btn2_label = NULL;
+lv_obj_t * ui_s2_btn_set1 = NULL;
+lv_obj_t * ui_s2_btn_set1_label = NULL;
 
 void ui_Screen2_screen_init(void)
 {
@@ -39,7 +41,7 @@ void ui_Screen2_screen_init(void)
     lv_obj_set_style_bg_opa(ui_Screen2, LV_OPA_COVER, LV_PART_MAIN);
     ui_s2_header = lv_obj_create(ui_Screen2);
     lv_obj_set_pos(ui_s2_header, 5, 1);
-    lv_obj_set_size(ui_s2_header, 310, 28);
+    lv_obj_set_size(ui_s2_header, 265, 28);
     lv_obj_set_style_bg_color(ui_s2_header, lv_color_hex(0x16233A), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(ui_s2_header, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(ui_s2_header, LV_OBJ_FLAG_SCROLLABLE);
@@ -186,8 +188,22 @@ void ui_Screen2_screen_init(void)
     lv_obj_set_style_text_align(ui_estop_btn2_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_obj_set_style_text_font(ui_estop_btn2_label, &ui_font_font20, LV_PART_MAIN);
     lv_obj_clear_flag(ui_estop_btn2_label, LV_OBJ_FLAG_CLICKABLE);
+    ui_s2_btn_set1 = lv_btn_create(ui_Screen2);
+    lv_obj_set_pos(ui_s2_btn_set1, 275, 1);
+    lv_obj_set_size(ui_s2_btn_set1, 35, 26);
+    lv_obj_set_style_bg_color(ui_s2_btn_set1, lv_color_hex(0x2D7DFF), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(ui_s2_btn_set1, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_clear_flag(ui_s2_btn_set1, LV_OBJ_FLAG_SCROLLABLE);
+    ui_s2_btn_set1_label = lv_label_create(ui_s2_btn_set1);
+    lv_obj_set_pos(ui_s2_btn_set1_label, -15, -2);
+    lv_obj_set_size(ui_s2_btn_set1_label, 40, 26);
+    lv_label_set_text(ui_s2_btn_set1_label, "设置");
+    lv_obj_set_style_text_color(ui_s2_btn_set1_label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+    lv_obj_set_style_text_align(ui_s2_btn_set1_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_font(ui_s2_btn_set1_label, &ui_font_font14, LV_PART_MAIN);
+    lv_obj_clear_flag(ui_s2_btn_set1_label, LV_OBJ_FLAG_CLICKABLE);
 
-    /* 行点击选料：进入 Screen3 编辑对应料目标（.spj 未含行事件，此处补充） */
+    /* 整行点击 = 编辑该料目标（.spj 行事件 CALL event_rowN_clicked） */
     lv_obj_add_flag(ui_s2_row1, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(ui_s2_row2, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(ui_s2_row3, LV_OBJ_FLAG_CLICKABLE);

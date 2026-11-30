@@ -26,7 +26,20 @@ void event_save_targets(lv_event_t * e);
 
 /* Screen3：确认按钮（返回 1 = 校验通过且已写入目标）与键盘 READY */
 uint8_t event_confirm_target(lv_event_t * e);
-void event_kb_ready(lv_event_t * e);
+uint8_t event_kb_ready(lv_event_t * e);
+
+/* Screen4 配料参数：行点击 → Screen3 编辑对应 p: 参数 */
+void event_s4row1_clicked(lv_event_t * e);
+void event_s4row2_clicked(lv_event_t * e);
+void event_s4row3_clicked(lv_event_t * e);
+void event_s4row4_clicked(lv_event_t * e);
+
+/* Screen5 零点设置：行点击 → Screen3 编辑对应 p: 参数 */
+void event_s5row1_clicked(lv_event_t * e);
+void event_s5row2_clicked(lv_event_t * e);
+
+/* Screen4/5 保存并返回：链路通立即下发 p:1~9，否则标记待发 */
+void event_save_params(lv_event_t * e);
 
 #ifdef __cplusplus
 } /*extern "C"*/

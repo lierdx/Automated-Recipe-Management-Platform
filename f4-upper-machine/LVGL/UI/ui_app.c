@@ -32,7 +32,8 @@ typedef enum
 {
     APP_CMD_START = 1,
     APP_CMD_STOP,
-    APP_CMD_ESTOP
+    APP_CMD_ESTOP,
+    APP_CMD_PARAMS
 } app_cmd_type_t;
 
 typedef struct
@@ -47,8 +48,19 @@ static osMessageQueueId_t s_cmd_queue = NULL;
 static osMutexId_t        s_state_lock = NULL;
 static app_state_t        s_state;
 
+/* p: 参数块（RAM 生效值，App_SetParam 修改后标记待发，链路恢复自动补发） */
+static app_params_t s_params;
+static uint8_t      s_params_dirty;
+
 /* 自动换料序列进行中（App_Process 私有，UI 通过 cmd_running 观察） */
 static uint8_t s_feeding;
+
+/* 完成显示锁定：三料完成后等重量稳定（2s 不变）即冻结显示，
+ * w: 回传不再改写 料3累计/实际重量/总进度，直到下一次开始清除 */
+#define APP_FREEZE_STABLE_MS 2000U
+static uint8_t  s_display_frozen;
+static int32_t  s_freeze_val;
+static uint32_t s_freeze_tick;
 
 /* ---- UART receive side -------------------------------------------------- */
 static uint8_t           s_rx_byte;
@@ -60,6 +72,7 @@ static volatile uint16_t s_rx_tail;
  * 接受前缀：w(重量) k(运行) r(料号) f(故障) e(急停状态)，其余字节用于重同步 */
 static char    s_frame_type;
 static uint8_t s_frame_have_colon;
+static uint8_t s_frame_neg;        /* t:/d: 负号标志 */
 static uint8_t s_digit_count;
 static char    s_digits[APP_MAX_DIGITS + 1U];
 static uint32_t s_last_heartbeat_tick;
@@ -101,6 +114,7 @@ static void parser_reset(void)
 {
     s_frame_type = 0;
     s_frame_have_colon = 0U;
+    s_frame_neg = 0U;
     s_digit_count = 0U;
     s_digits[0] = '\0';
 }
@@ -116,23 +130,31 @@ static void parser_finalize(void)
         {
             value = (value * 10) + (int32_t)(s_digits[i] - '0');
         }
+        if (s_frame_neg != 0U)
+        {
+            value = -value;
+        }
 
         state_lock();
         switch (s_frame_type)
         {
             case 'w':                       /* 当前料实际重量 */
-                if ((value >= 0) && (value <= APP_TARGET_MAX_G))
+                s_state.last_rx_tick = HAL_GetTick();
+                s_state.rx_frames++;
+                if (s_display_frozen == 0U)
                 {
-                    s_state.actual_g = value;
-                    s_state.material_g[s_state.cur_material] = value;
-                    s_state.has_weight = 1U;
-                    s_state.last_rx_tick = HAL_GetTick();
-                    s_state.rx_frames++;
+                    if ((value >= 0) && (value <= APP_TARGET_MAX_G))
+                    {
+                        s_state.actual_g = value;
+                        s_state.material_g[s_state.cur_material] = value;
+                        s_state.has_weight = 1U;
+                    }
+                    else
+                    {
+                        s_state.rx_errors++;
+                    }
                 }
-                else
-                {
-                    s_state.rx_errors++;
-                }
+                /* 锁定期间：只保链路，不改显示值 */
                 break;
 
             case 'k':                       /* 运行状态回报 */
@@ -158,6 +180,15 @@ static void parser_finalize(void)
                 if ((value >= 0) && (value <= 9))
                 {
                     s_state.fault_code = (uint8_t)value;
+                    /* F1 欠差/超差锁存：立即终止自动换料序列。
+                     * 若不终止，状态机看到 actual>=target 会推进下一料，
+                     * 其 o:1 会清掉 F1 的锁存(f:4->f:0)，故障一闪而过。 */
+                    if (((uint8_t)value == APP_FAULT_UNDER) ||
+                        ((uint8_t)value == APP_FAULT_OVER))
+                    {
+                        s_feeding = 0U;
+                        s_state.cmd_running = 0U;
+                    }
                     s_state.last_rx_tick = HAL_GetTick();
                     s_state.rx_frames++;
                 }
@@ -183,6 +214,18 @@ static void parser_finalize(void)
                 s_state.rx_frames++;
                 break;
 
+            case 't':                       /* 皮重 g（可带负号） */
+                s_state.tare_g = value;
+                s_state.last_rx_tick = HAL_GetTick();
+                s_state.rx_frames++;
+                break;
+
+            case 'd':                       /* 零点漂移 0.1g（可带负号） */
+                s_state.drift_g = value;
+                s_state.last_rx_tick = HAL_GetTick();
+                s_state.rx_frames++;
+                break;
+
             default:
                 s_state.rx_errors++;
                 break;
@@ -203,7 +246,8 @@ static void parser_feed(uint8_t c)
 {
     if (s_frame_type == 0)
     {
-        if ((c == 'w') || (c == 'k') || (c == 'r') || (c == 'f') || (c == 'e'))
+        if ((c == 'w') || (c == 'k') || (c == 'r') || (c == 'f') ||
+            (c == 'e') || (c == 't') || (c == 'd'))
         {
             s_frame_type = (char)c;
         }
@@ -220,6 +264,13 @@ static void parser_feed(uint8_t c)
         {
             parser_reset();
         }
+        return;
+    }
+
+    /* 可选负号：仅作为负载首字符有效（t:/d: 皮重/漂移可为负） */
+    if ((c == '-') && (s_digit_count == 0U) && (s_frame_neg == 0U))
+    {
+        s_frame_neg = 1U;
         return;
     }
 
@@ -278,14 +329,42 @@ static uint8_t start_material(uint8_t idx)
     return 1U;
 }
 
+/* 批量下发 p:1~9（帧间 5ms）。注意：会把 F4 侧 9 个参数全部发送，
+ * 以 LCD 当前显示值为准（F1 侧直接改过的参数会被覆盖）。 */
+static uint8_t send_params(void)
+{
+    char body[8];
+    uint16_t vals[9];
+    uint8_t i;
+    uint8_t ok = 1U;
+
+    vals[0] = s_params.switch_pct;
+    vals[1] = s_params.zt_idle_s;
+    vals[2] = s_params.zt_window_s;
+    for (i = 0U; i < 3U; i++)
+    {
+        vals[3U + i] = s_params.pos_tol[i];
+        vals[6U + i] = s_params.neg_tol[i];
+    }
+    for (i = 0U; i < 9U; i++)
+    {
+        (void)snprintf(body, sizeof(body), "p:%u%u", (unsigned)(i + 1U), (unsigned)vals[i]);
+        if (tx_frame_gap(body) == 0U)
+        {
+            ok = 0U;
+            break;
+        }
+    }
+    return ok;
+}
+
 static void handle_command(const app_cmd_t *cmd)
 {
     uint8_t ok = 1U;
     uint8_t i;
 
     switch (cmd->type)
-    {
-        case APP_CMD_START:
+    {        case APP_CMD_START:
             /* 急停锁存期间不允许启动 */
             state_lock();
             ok = ((s_state.estop_req == 0U) && (s_state.estop_latched == 0U)) ? 1U : 0U;
@@ -298,13 +377,15 @@ static void handle_command(const app_cmd_t *cmd)
                 {
                     /* 新批次：清空全部各料累计。
                      * 否则上一批已满的料（如豆粕）在轮到它之前一直显示旧值，
-                     * 看起来像没有重新开始。 */
+                     * 看起来像没有重新开始。同时解除完成显示锁定。 */
                     state_lock();
                     for (i = 0U; i < APP_MATERIAL_COUNT; i++)
                     {
                         s_state.material_g[i] = 0;
                     }
                     state_unlock();
+                    s_display_frozen = 0U;
+                    s_freeze_val = 0;
                 }
             }
             break;
@@ -324,6 +405,18 @@ static void handle_command(const app_cmd_t *cmd)
             s_state.estop_req = 1U;
             s_state.cmd_running = 0U;
             state_unlock();
+            break;
+
+        case APP_CMD_PARAMS:
+            if (send_params() != 0U)
+            {
+                s_params_dirty = 0U;
+            }
+            else
+            {
+                s_params_dirty = 1U;   /* 发送失败，待链路恢复补发 */
+            }
+            ok = 1U;
             break;
 
         default:
@@ -347,6 +440,20 @@ void App_Init(void)
     s_state.targets[0] = 20;
     s_state.targets[1] = 30;
     s_state.targets[2] = 18;
+
+    /* p: 参数默认值（与 F1 main.h 编译期默认一致）。
+     * 不做上电自动同步，避免覆盖 F1 Flash 里已调好的参数；
+     * 仅在 LCD "保存并返回" 或链路恢复补发时下发。 */
+    s_params.switch_pct = 85U;
+    s_params.zt_idle_s = 10U;
+    s_params.zt_window_s = 5U;
+    s_params.pos_tol[0] = 2U;
+    s_params.pos_tol[1] = 2U;
+    s_params.pos_tol[2] = 2U;
+    s_params.neg_tol[0] = 2U;
+    s_params.neg_tol[1] = 2U;
+    s_params.neg_tol[2] = 2U;
+    s_params_dirty = 0U;
 
     parser_reset();
     s_rx_head = 0U;
@@ -386,10 +493,18 @@ void App_Process(void)
         }
     }
 
+    /* 参数补发：链路恢复后自动下发待发参数 */
+    if (s_params_dirty != 0U)
+    {
+        if ((uint32_t)(HAL_GetTick() - s_state.last_rx_tick) < APP_LINK_TIMEOUT_MS)
+        {
+            if (send_params() != 0U) s_params_dirty = 0U;
+        }
+    }
+
     /* 自动换料：当前料达到目标 -> o:0 -> 下一料 n:/w:/o:1；三料完成停机 */
     if (s_feeding != 0U)
-    {
-        uint8_t cur;
+    {        uint8_t cur;
         int32_t target;
         int32_t actual;
         uint8_t have;
@@ -403,9 +518,23 @@ void App_Process(void)
 
         if ((have != 0U) && (actual >= target))
         {
+            uint8_t flt;
+
+            state_lock();
+            flt = s_state.fault_code;
+            state_unlock();
+
             (void)tx_frame("o:0");
 
-            if ((cur + 1U) < APP_MATERIAL_COUNT)
+            if ((flt == APP_FAULT_UNDER) || (flt == APP_FAULT_OVER))
+            {
+                /* F1 已欠差/超差锁存：不换料、不推进，终止序列等用户处理 */
+                s_feeding = 0U;
+                state_lock();
+                s_state.cmd_running = 0U;
+                state_unlock();
+            }
+            else if ((cur + 1U) < APP_MATERIAL_COUNT)
             {
                 s_feeding = start_material((uint8_t)(cur + 1U));
             }
@@ -427,6 +556,35 @@ void App_Process(void)
         uint8_t c = s_rx_ring[tail];
         s_rx_tail = (uint16_t)((tail + 1U) % APP_RX_RING_SIZE);
         parser_feed(c);
+    }
+
+    /* 完成显示锁定监控：三料完成后，actual 2s 不变即冻结 */
+    if (s_display_frozen == 0U)
+    {
+        uint8_t done;
+        int32_t a;
+
+        state_lock();
+        done = s_state.all_done;
+        a = s_state.actual_g;
+        state_unlock();
+
+        if (done != 0U)
+        {
+            if (a != s_freeze_val)
+            {
+                s_freeze_val = a;
+                s_freeze_tick = HAL_GetTick();
+            }
+            else if ((uint32_t)(HAL_GetTick() - s_freeze_tick) >= APP_FREEZE_STABLE_MS)
+            {
+                s_display_frozen = 1U;   /* 已稳定：锁定，w: 不再改写显示 */
+            }
+        }
+        else
+        {
+            s_freeze_val = 0;
+        }
     }
 }
 
@@ -483,6 +641,55 @@ uint8_t App_RequestStop(void)
 uint8_t App_RequestEstop(void)
 {
     return queue_command(APP_CMD_ESTOP);
+}
+
+void App_GetParams(app_params_t *out)
+{
+    if (out == NULL) return;
+
+    state_lock();
+    *out = s_params;
+    state_unlock();
+}
+
+uint8_t App_SetParam(uint8_t pid, int32_t value)
+{
+    uint8_t ok = 0U;
+
+    switch (pid)
+    {
+        case 1U:
+            if ((value >= 50) && (value <= 95)) { s_params.switch_pct = (uint8_t)value; ok = 1U; }
+            break;
+        case 2U:
+            if ((value >= 1) && (value <= 999)) { s_params.zt_idle_s = (uint16_t)value; ok = 1U; }
+            break;
+        case 3U:
+            if ((value >= 1) && (value <= 60)) { s_params.zt_window_s = (uint16_t)value; ok = 1U; }
+            break;
+        case 4U: case 5U: case 6U:
+            if ((value >= 0) && (value <= 999)) { s_params.pos_tol[pid - 4U] = (uint16_t)value; ok = 1U; }
+            break;
+        case 7U: case 8U: case 9U:
+            if ((value >= 0) && (value <= 999)) { s_params.neg_tol[pid - 7U] = (uint16_t)value; ok = 1U; }
+            break;
+        default:
+            break;
+    }
+
+    if (ok != 0U) s_params_dirty = 1U;
+    return ok;
+}
+
+uint8_t App_RequestParamsSync(void)
+{
+    /* 链路不通：仅标记待发，App_Process 在链路恢复后自动补发 */
+    if ((uint32_t)(HAL_GetTick() - s_state.last_rx_tick) >= APP_LINK_TIMEOUT_MS)
+    {
+        s_params_dirty = 1U;
+        return 1U;
+    }
+    return queue_command(APP_CMD_PARAMS);
 }
 
 /* ---- UART interrupt context: copy only, never call LVGL ----------------- */

@@ -31,6 +31,22 @@ static void to_screen1_cb(lv_event_t * e)
     _ui_screen_change(&ui_Screen1, LV_SCR_LOAD_ANIM_FADE_ON, 10, 0, &ui_Screen1_screen_init);
 }
 
+/* Screen1 设置按钮 → Screen5 零点设置（打开时刷新参数显示） */
+static void to_screen5_cb(lv_event_t * e)
+{
+    (void)e;
+    ui_Screen5_refresh();
+    _ui_screen_change(&ui_Screen5, LV_SCR_LOAD_ANIM_FADE_ON, 10, 0, &ui_Screen5_screen_init);
+}
+
+/* Screen3 设置按钮 → Screen4 配料参数（打开时刷新参数显示） */
+static void to_screen4_cb(lv_event_t * e)
+{
+    (void)e;
+    ui_Screen4_refresh();
+    _ui_screen_change(&ui_Screen4, LV_SCR_LOAD_ANIM_FADE_ON, 10, 0, &ui_Screen4_screen_init);
+}
+
 /* .spj 事件：s3input PRESSED → 键盘 HIDDEN REMOVE */
 static void s3_input_cb(lv_event_t * e)
 {
@@ -38,21 +54,52 @@ static void s3_input_cb(lv_event_t * e)
     _ui_flag_modify(ui_s3_keyboard, LV_OBJ_FLAG_HIDDEN, _UI_MODIFY_FLAG_REMOVE);
 }
 
-/* .spj 事件：s3btnok CLICKED → CALL event_confirm_target + CHANGE SCREEN Screen1
- * 校验失败时不切屏，保留在输入页显示错误 */
-static void s3_btn_ok_cb(lv_event_t * e)
+/* 键盘确认成功后返回来源屏（Screen2 目标 / Screen4 参数 / Screen5 零点） */
+static void s3_return_to_src(void)
 {
-    if (event_confirm_target(e) != 0U)
+    switch (ui_Screen3_get_src())
     {
-        _ui_screen_change(&ui_Screen1, LV_SCR_LOAD_ANIM_FADE_ON, 10, 0, &ui_Screen1_screen_init);
+        case 4U:
+            ui_Screen4_refresh();
+            _ui_screen_change(&ui_Screen4, LV_SCR_LOAD_ANIM_FADE_ON, 10, 0, &ui_Screen4_screen_init);
+            break;
+        case 5U:
+            ui_Screen5_refresh();
+            _ui_screen_change(&ui_Screen5, LV_SCR_LOAD_ANIM_FADE_ON, 10, 0, &ui_Screen5_screen_init);
+            break;
+        default:
+            ui_Screen2_refresh();
+            _ui_screen_change(&ui_Screen2, LV_SCR_LOAD_ANIM_FADE_ON, 10, 0, &ui_Screen2_screen_init);
+            break;
     }
 }
 
-/* .spj 事件：s3keyboard READY → 键盘 HIDDEN ADD + CALL event_kb_ready */
+/* Screen3 确认按钮（绿色）：校验+保存成功后返回来源屏，失败留在本页
+ * （回 Screen2 复用上方 to_screen2_cb，Screen4/5 用 s3_return_to_src） */
+static void s3_confirm_btn_cb(lv_event_t * e)
+{
+    if (event_confirm_target(e) != 0U)
+    {
+        s3_return_to_src();
+    }
+}
+
+/* .spj 事件：s3keyboard READY → CALL event_kb_ready
+ * 键盘常驻：确认成功不收起键盘，只切回来源屏（下次进入仍在）；
+ * 校验失败留在本页，直接改数字重试 */
 static void s3_keyboard_cb(lv_event_t * e)
 {
-    _ui_flag_modify(ui_s3_keyboard, LV_OBJ_FLAG_HIDDEN, _UI_MODIFY_FLAG_ADD);
-    event_kb_ready(e);
+    if (event_kb_ready(e) != 0U)
+    {
+        s3_return_to_src();
+    }
+}
+
+/* 取消：不保存，直接回来源屏 */
+static void s3_cancel_cb(lv_event_t * e)
+{
+    (void)e;
+    s3_return_to_src();
 }
 
 ///////////////////// EVENTS ////////////////////
@@ -65,21 +112,43 @@ void events_init(void)
     lv_obj_add_event_cb(ui_btn_stop, event_stop_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_estop_btn1, event_estop, LV_EVENT_CLICKED, NULL);
 
-    /* Screen2：行点击选料 + 保存/取消 */
+    /* Screen2：整行点击进键盘改目标 + 行尾设置按钮跳参数页 + 保存/取消 */
     lv_obj_add_event_cb(ui_s2_row1, event_row1_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_s2_row2, event_row2_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_s2_row3, event_row3_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s2_btn_set1, to_screen4_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_s2_btn_save, event_save_targets, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_s2_btn_save, to_screen1_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_s2_btn_cancel, to_screen1_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_estop_btn2, event_estop_s2, LV_EVENT_CLICKED, NULL);
 
-    /* Screen3：键盘显隐 + 确认/取消 + 急停 */
+    /* Screen3：键盘显隐 + 确认按钮/键盘OK（校验保存后回来源屏） + 急停 */
     lv_obj_add_event_cb(ui_s3_input, s3_input_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(ui_s3_btn_ok, s3_btn_ok_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(ui_s3_btn_cancel, to_screen1_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s3_btn_set, s3_confirm_btn_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s3_btn_cancel, s3_cancel_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_s3_keyboard, s3_keyboard_cb, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(ui_estop_btn3, event_estop_s3, LV_EVENT_CLICKED, NULL);
+
+    /* Screen4：配料参数（行点击进键盘，确认后 p: 下发，保存/返回回 Screen2） */
+    lv_obj_add_event_cb(ui_s4_row1, event_s4row1_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s4_row2, event_s4row2_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s4_row3, event_s4row3_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s4_row4, event_s4row4_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s4_btn_save, event_save_params, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s4_btn_save, to_screen2_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s4_btn_cancel, to_screen2_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_estop_btn4, event_estop, LV_EVENT_CLICKED, NULL);
+
+    /* Screen5：零点设置 */
+    lv_obj_add_event_cb(ui_s5_row1, event_s5row1_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s5_row2, event_s5row2_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s5_btn_save, event_save_params, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s5_btn_save, to_screen1_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_s5_btn_cancel, to_screen1_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_estop_btn5, event_estop, LV_EVENT_CLICKED, NULL);
+
+    /* Screen1：设置入口 */
+    lv_obj_add_event_cb(ui_s1_btn_set, to_screen5_cb, LV_EVENT_CLICKED, NULL);
 }
 
 ///////////////////// SCREENS ////////////////////
@@ -93,6 +162,8 @@ void ui_init(void)
     ui_Screen1_screen_init();
     ui_Screen2_screen_init();
     ui_Screen3_screen_init();
+    ui_Screen4_screen_init();
+    ui_Screen5_screen_init();
     events_init();
     lv_disp_load_scr(ui_Screen1);
 }

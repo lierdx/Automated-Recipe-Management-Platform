@@ -1015,6 +1015,16 @@
               <FileType>1</FileType>
               <FilePath>..\LVGL\UI\screens\ui_Screen3.c</FilePath>
             </File>
+            <File>
+              <FileName>ui_Screen4.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\LVGL\UI\screens\ui_Screen4.c</FilePath>
+            </File>
+            <File>
+              <FileName>ui_Screen5.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\LVGL\UI\screens\ui_Screen5.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

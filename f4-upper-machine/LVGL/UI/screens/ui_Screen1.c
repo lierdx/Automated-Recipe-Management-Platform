@@ -46,6 +46,8 @@ lv_obj_t * ui_btn_stop = NULL;
 lv_obj_t * ui_btn_stop_label = NULL;
 lv_obj_t * ui_estop_btn1 = NULL;
 lv_obj_t * ui_estop_btn1_label = NULL;
+lv_obj_t * ui_s1_btn_set = NULL;
+lv_obj_t * ui_s1_btn_set_label = NULL;
 
 void ui_Screen1_screen_init(void)
 {
@@ -55,7 +57,7 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_style_bg_opa(ui_Screen1, LV_OPA_COVER, LV_PART_MAIN);
     ui_header = lv_obj_create(ui_Screen1);
     lv_obj_set_pos(ui_header, 5, 0);
-    lv_obj_set_size(ui_header, 310, 28);
+    lv_obj_set_size(ui_header, 265, 28);
     lv_obj_set_style_bg_color(ui_header, lv_color_hex(0x16233A), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(ui_header, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(ui_header, LV_OBJ_FLAG_SCROLLABLE);
@@ -76,7 +78,7 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_style_text_font(ui_recipe_label, &ui_font_font14, LV_PART_MAIN);
     lv_obj_clear_flag(ui_recipe_label, LV_OBJ_FLAG_CLICKABLE);
     ui_link_label = lv_label_create(ui_header);
-    lv_obj_set_pos(ui_link_label, 241, -8);
+    lv_obj_set_pos(ui_link_label, 204, -8);
     lv_obj_set_size(ui_link_label, 52, 18);
     lv_label_set_text(ui_link_label, "F1 OK");
     lv_obj_set_style_text_color(ui_link_label, lv_color_hex(0x2ECC71), LV_PART_MAIN);
@@ -339,6 +341,20 @@ void ui_Screen1_screen_init(void)
     lv_obj_set_style_text_align(ui_estop_btn1_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_obj_set_style_text_font(ui_estop_btn1_label, &ui_font_font20, LV_PART_MAIN);
     lv_obj_clear_flag(ui_estop_btn1_label, LV_OBJ_FLAG_CLICKABLE);
+    ui_s1_btn_set = lv_btn_create(ui_Screen1);
+    lv_obj_set_pos(ui_s1_btn_set, 275, 1);
+    lv_obj_set_size(ui_s1_btn_set, 35, 26);
+    lv_obj_set_style_bg_color(ui_s1_btn_set, lv_color_hex(0x2D7DFF), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(ui_s1_btn_set, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_clear_flag(ui_s1_btn_set, LV_OBJ_FLAG_SCROLLABLE);
+    ui_s1_btn_set_label = lv_label_create(ui_s1_btn_set);
+    lv_obj_set_pos(ui_s1_btn_set_label, -15, -2);
+    lv_obj_set_size(ui_s1_btn_set_label, 40, 26);
+    lv_label_set_text(ui_s1_btn_set_label, "设置");
+    lv_obj_set_style_text_color(ui_s1_btn_set_label, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+    lv_obj_set_style_text_align(ui_s1_btn_set_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_font(ui_s1_btn_set_label, &ui_font_font14, LV_PART_MAIN);
+    lv_obj_clear_flag(ui_s1_btn_set_label, LV_OBJ_FLAG_CLICKABLE);
 
 }
 
@@ -427,6 +443,14 @@ void ui_Screen1_refresh(void)
     else if (st.fault_code == APP_FAULT_WEIGHT)
     {
         status_txt = "称重异常"; status_col = 0xEF4444U;
+    }
+    else if (st.fault_code == APP_FAULT_OVER)
+    {
+        status_txt = "超差"; status_col = 0xEF4444U;
+    }
+    else if (st.fault_code == APP_FAULT_UNDER)
+    {
+        status_txt = "欠差"; status_col = 0xD97706U;
     }
     else if (link == 0U)
     {
