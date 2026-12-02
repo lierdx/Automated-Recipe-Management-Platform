@@ -19,6 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "cmsis_os.h"
+#include "lwip.h"
 #include "usart.h"
 #include "gpio.h"
 
@@ -98,7 +99,13 @@ int main(void)
   MX_USART1_UART_Init();
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
-	
+
+  /* LAN8720 复位释放：PD3(ETH_RST) 上电保持低电平（PHY 复位中），
+   * 在调度器启动前拉高并等待 ≥100ms——strap 引脚在 nRST 上升沿锁存，
+   * 此后 connetF1Task 中的 MX_LWIP_Init 才能通过 MDIO 枚举到 PHY。 */
+  HAL_GPIO_WritePin(ETH_RST_GPIO_Port, ETH_RST_Pin, GPIO_PIN_SET);
+  HAL_Delay(100);
+
   /* Target board LCD: ILI9341 + FSMC 16-bit.
    * Logical orientation is selected in bsp_lcd.h (BSP_LCD_ORIENTATION),
    * currently landscape 320x240. LVGL/touch/UI all use LCD_WIDTH/LCD_HEIGHT. */

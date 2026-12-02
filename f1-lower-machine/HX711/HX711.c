@@ -22,6 +22,10 @@ uint32_t	hx711_xishu=31580;		//这是一个修正系数，例如1000g砝码称�
  *0x800000(=8388608)当成重量,换算后恰好 ≈26495(用户观察到的"开机净重 27000")。
  *pi_weight=0 对有效偏移二进制读数不可能出现,以此作为"皮重未就绪"的可靠判据*/
 static volatile uint8_t pi_ready = 0;
+/*开机零点基准(ADC 域):Get_Tare 首次成功时的 pi_weight 快照。
+ *零点追踪直接移动 pi_weight(秤的当前真实零点),漂移 = pi_weight − 本基准;
+ *PC14/n: 只动克域皮重 showpiweight,不动零点,漂移历史保持连续(F1 复位除外)*/
+static uint32_t pi_weight_ref = 0;
 
 void HX711_Data_Out(void)
 {
@@ -152,11 +156,32 @@ void Get_Tare(void)//获取皮重
 	}
 	pi_weight=temp_aa/(MEDIAN_LEN - 2)+ZEROSTATE;
 	pi_ready = 1;    /*皮重已成功获取,Get_Weight 才允许开始更新重量*/
+	pi_weight_ref = pi_weight;   /*开机零点基准:漂移从此点起算*/
 }
 
 uint8_t HX711_TareReady(void)
 {
 	return pi_ready;
+}
+
+void HX711_ZeroAdjust(int32_t counts)
+{
+	int32_t nw = (int32_t)pi_weight + counts;
+	if(nw < 1)          nw = 1;         /*零点不可能为 0/负(中点≈0x800000)*/
+	if(nw > 0xFFFFFF)   nw = 0xFFFFFF;  /*不超过 24 位满量程*/
+	pi_weight = (uint32_t)nw;
+}
+
+int32_t HX711_DriftD10(void)
+{
+	/*d10 = delta_counts × xishu / 1e6(=克×10);±5e6 做四舍五入(除数 1e7 的一半)。
+	 *delta 用 int64 中间量:长期漂移下 counts 可观,避免 32 位溢出*/
+	int64_t delta = (int64_t)pi_weight - (int64_t)pi_weight_ref;
+	int32_t d10 = (int32_t)((delta * (int64_t)hx711_xishu * 10
+	              + (delta >= 0 ? 5000000 : -5000000)) / 10000000);
+	if(d10 > 999)   d10 = 999;    /*6 字节帧 "d:±999" 上限 ±99.9g*/
+	if(d10 < -999)  d10 = -999;
+	return d10;
 }
 
 void Get_Weight()	  //获取被测物体重量

@@ -1,0 +1,560 @@
+﻿===== F1 鏋勫缓鍘嗗彶涓庣増鏈储寮?=====
+鐢熸垚鏃堕棿: 2026-12-02 10:44
+
+[鐗堟湰閲岀▼纰慮 (璇︾粏鏃ュ織鎸夋棩鏈熷湪涓嬫枃瀵瑰簲娈佃惤)
+  v111  2026-11-27  鏃╂湡绉伴噸绋嬪簭锛圚X711 鍩虹閾捐矾锛?  v112  2026-11-27  鍗忚甯у鎺ヤ慨姝?  v113  2026-11-27  绋冲畾鍒ゅ畾/瀹屾垚鏄剧ず淇
+  v2    2026-11-27  閫氫俊鍗忚 v2 (k/r/f/e 甯?+ 澶氱墿鏂?
+  tare  2026-11-27  鍘荤毊鐩稿叧鏀瑰姩
+  v21   2026-11-30  鍙傛暟甯?p:1~9 + Flash 鎸佷箙鍖?  font  2026-11-30  瀛椾綋璋冩暣鏈熼棿鐨勮皟璇曟瀯寤?  v211  2026-11-30  钀藉樊琛ュ伩/蹇參鍒囨崲鍙傛暟鎺ュ叆
+  zeroadj  2026-12-01  闆剁偣杩借釜 + t:/d: 鐨噸婕傜Щ涓婃姤甯?
+----------------------------------------
+
+----------------------------------------
+>>> 鏂囦欢: flash_review.log    鏃堕棿: 2026-11-26 16:54
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 16:54:24
+
+----------------------------------------
+>>> 鏂囦欢: build_v111.log    鏃堕棿: 2026-11-27 10:22
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling gpio.c...
+compiling main.c...
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+compiling i2c.c...
+compiling tim.c...
+compiling usart.c...
+compiling stm32f1xx_it.c...
+compiling stm32f1xx_hal_msp.c...
+compiling ssd1306.c...
+..\OLED\ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+..\OLED\ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\font.h(154): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\ssd1306.c(198): warning:  #1-D: last line of file ends without a newline
+  	
+..\OLED\ssd1306.c: 4 warnings, 0 errors
+compiling delay.c...
+compiling HX711.c...
+..\HX711\HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+..\HX711\HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+..\HX711\delay.h(8): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\HX711\HX711.c: 3 warnings, 0 errors
+linking...
+Program Size: Code=22652 RO-data=2720 RW-data=240 ZI-data=8864  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 11 Warning(s).
+Build Time Elapsed:  00:00:25
+
+----------------------------------------
+>>> 鏂囦欢: flash_v111.log    鏃堕棿: 2026-11-27 10:24
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 10:24:20
+
+----------------------------------------
+>>> 鏂囦欢: build_v112.log    鏃堕棿: 2026-11-27 10:57
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling gpio.c...
+compiling HX711.c...
+..\HX711\HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+..\HX711\HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+..\HX711\delay.h(8): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\HX711\HX711.c: 3 warnings, 0 errors
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=22704 RO-data=2720 RW-data=240 ZI-data=8864  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 7 Warning(s).
+Build Time Elapsed:  00:00:07
+
+----------------------------------------
+>>> 鏂囦欢: flash_v112.log    鏃堕棿: 2026-11-27 11:02
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 11:02:58
+
+----------------------------------------
+>>> 鏂囦欢: build_v113.log    鏃堕棿: 2026-11-27 11:13
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=22776 RO-data=2720 RW-data=240 ZI-data=8864  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 4 Warning(s).
+Build Time Elapsed:  00:00:08
+
+----------------------------------------
+>>> 鏂囦欢: flash_v113.log    鏃堕棿: 2026-11-27 11:14
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 11:14:04
+
+----------------------------------------
+>>> 鏂囦欢: build_v2.log    鏃堕棿: 2026-11-27 16:31
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling gpio.c...
+compiling main.c...
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+compiling i2c.c...
+compiling usart.c...
+compiling tim.c...
+compiling stm32f1xx_it.c...
+compiling stm32f1xx_hal_msp.c...
+compiling ssd1306.c...
+..\OLED\ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+..\OLED\ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\font.h(154): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\ssd1306.c(198): warning:  #1-D: last line of file ends without a newline
+  	
+..\OLED\ssd1306.c: 4 warnings, 0 errors
+compiling delay.c...
+compiling HX711.c...
+..\HX711\HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+..\HX711\HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+..\HX711\delay.h(8): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\HX711\HX711.c: 3 warnings, 0 errors
+linking...
+Program Size: Code=23228 RO-data=2720 RW-data=248 ZI-data=8864  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 11 Warning(s).
+Build Time Elapsed:  00:00:39
+
+----------------------------------------
+>>> 鏂囦欢: flash_v2.log    鏃堕棿: 2026-11-27 16:41
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 16:41:49
+
+----------------------------------------
+>>> 鏂囦欢: build_tare.log    鏃堕棿: 2026-11-27 17:31
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=23256 RO-data=2720 RW-data=248 ZI-data=8864  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 4 Warning(s).
+Build Time Elapsed:  00:00:04
+
+----------------------------------------
+>>> 鏂囦欢: flash_tare.log    鏃堕棿: 2026-11-27 17:32
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 17:32:01
+
+----------------------------------------
+>>> 鏂囦欢: build_v21.log    鏃堕棿: 2026-11-30 10:28
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling gpio.c...
+compiling main.c...
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+compiling i2c.c...
+compiling tim.c...
+compiling usart.c...
+compiling stm32f1xx_hal_msp.c...
+compiling stm32f1xx_it.c...
+compiling ssd1306.c...
+..\OLED\ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+..\OLED\ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\font.h(154): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\ssd1306.c(198): warning:  #1-D: last line of file ends without a newline
+  	
+..\OLED\ssd1306.c: 4 warnings, 0 errors
+compiling delay.c...
+compiling HX711.c...
+..\HX711\HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+..\HX711\HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+..\HX711\delay.h(8): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\HX711\HX711.c: 3 warnings, 0 errors
+linking...
+Program Size: Code=25052 RO-data=2720 RW-data=264 ZI-data=9064  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 11 Warning(s).
+Build Time Elapsed:  00:00:24
+
+----------------------------------------
+>>> 鏂囦欢: flash_v21.log    鏃堕棿: 2026-11-30 14:59
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 14:59:08
+
+----------------------------------------
+>>> 鏂囦欢: build_v211.log    鏃堕棿: 2026-11-30 15:39
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(52): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=25016 RO-data=2720 RW-data=264 ZI-data=9064  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 4 Warning(s).
+Build Time Elapsed:  00:00:05
+
+----------------------------------------
+>>> 鏂囦欢: flash_v211.log    鏃堕棿: 2026-11-30 15:43
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 15:43:38
+
+----------------------------------------
+>>> 鏂囦欢: build_font.log    鏃堕棿: 2026-11-30 16:03
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling ssd1306.c...
+..\OLED\ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+..\OLED\ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\font.h(206): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\ssd1306.c(254): warning:  #1-D: last line of file ends without a newline
+  	
+..\OLED\ssd1306.c: 4 warnings, 0 errors
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=25276 RO-data=3232 RW-data=264 ZI-data=9064  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 8 Warning(s).
+Build Time Elapsed:  00:00:05
+
+----------------------------------------
+>>> 鏂囦欢: flash_font.log    鏃堕棿: 2026-11-30 16:03
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+No ST-LINK detected
+Error: Flash Download failed  -  Target DLL has been cancelled
+Flash Load finished at 16:03:38
+
+----------------------------------------
+>>> 鏂囦欢: build_font2.log    鏃堕棿: 2026-11-30 16:15
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling ssd1306.c...
+..\OLED\ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+..\OLED\ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\font.h(209): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\OLED\ssd1306.c(250): warning:  #1-D: last line of file ends without a newline
+  	
+..\OLED\ssd1306.c: 4 warnings, 0 errors
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=25168 RO-data=3264 RW-data=264 ZI-data=9064  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 8 Warning(s).
+Build Time Elapsed:  00:00:05
+
+----------------------------------------
+>>> 鏂囦欢: flash_font2.log    鏃堕棿: 2026-11-30 16:15
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+No ST-LINK detected
+Error: Flash Download failed  -  Target DLL has been cancelled
+Flash Load finished at 16:15:54
+
+----------------------------------------
+>>> 鏂囦欢: flash_status.log    鏃堕棿: 2026-11-30 16:28
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 16:28:39
+
+----------------------------------------
+>>> 鏂囦欢: build_log.txt    鏃堕棿: 2026-11-30 17:37
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=25472 RO-data=3264 RW-data=284 ZI-data=9068  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 4 Warning(s).
+Build Time Elapsed:  00:00:13
+
+----------------------------------------
+>>> 鏂囦欢: build_ztoffset.log    鏃堕棿: 2026-12-01 13:50
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c(700): warning:  #550-D: variable "prev_d10"  was set but never used
+  			static int32_t  prev_d10  = 0x7FFFFFFF;
+../Core/Src/freertos.c(701): warning:  #550-D: variable "d_last"  was set but never used
+  			static uint32_t t_last = 0, d_last = 0;
+../Core/Src/freertos.c: 6 warnings, 0 errors
+linking...
+Program Size: Code=25520 RO-data=3264 RW-data=288 ZI-data=9064  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 6 Warning(s).
+Build Time Elapsed:  00:00:05
+
+----------------------------------------
+>>> 鏂囦欢: build_ztoffset2.log    鏃堕棿: 2026-12-01 13:50
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=25512 RO-data=3264 RW-data=280 ZI-data=9064  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 4 Warning(s).
+Build Time Elapsed:  00:00:04
+
+----------------------------------------
+>>> 鏂囦欢: build_ztoffset3.log    鏃堕棿: 2026-12-01 14:15
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=25500 RO-data=3264 RW-data=280 ZI-data=9064  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 4 Warning(s).
+Build Time Elapsed:  00:00:10
+
+----------------------------------------
+>>> 鏂囦欢: flash_ztoffset.log    鏃堕棿: 2026-12-01 14:23
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 14:23:07
+
+----------------------------------------
+>>> 鏂囦欢: build_zeroadj.log    鏃堕棿: 2026-12-01 15:49
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling HX711.c...
+..\HX711\HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+..\HX711\HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+..\HX711\delay.h(8): warning:  #1-D: last line of file ends without a newline
+  #endif
+..\HX711\HX711.c: 3 warnings, 0 errors
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=25684 RO-data=3264 RW-data=276 ZI-data=9068  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 7 Warning(s).
+Build Time Elapsed:  00:00:15
+
+----------------------------------------
+>>> 鏂囦欢: flash_zeroadj.log    鏃堕棿: 2026-12-01 15:57
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 15:57:35
+
+----------------------------------------
+>>> 鏂囦欢: build_review.log    鏃堕棿: 2026-12-01 19:51
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=25676 RO-data=3264 RW-data=276 ZI-data=9068  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 4 Warning(s).
+Build Time Elapsed:  00:00:18
+
+----------------------------------------
+>>> 鏂囦欢: build_rate.log    鏃堕棿: 2026-12-02 09:27
+----------------------------------------
+*** Using Compiler 'V5.06 update 7 (build 960)', folder: 'D:\Keil_v5\ARM\ARMCC\Bin'
+Build target 'lowpoject'
+compiling freertos.c...
+../OLED/ssd1306.h(39): warning:  #1295-D: Deprecated declaration OLED_ShowUi - give arg types
+  void OLED_ShowUi();
+../OLED/ssd1306.h(64): warning:  #1-D: last line of file ends without a newline
+  #endif
+../HX711/HX711.h(10): warning:  #1295-D: Deprecated declaration Get_Weight - give arg types
+  void Get_Weight();
+../HX711/HX711.h(11): warning:  #1295-D: Deprecated declaration fanl_Weight - give arg types
+  void fanl_Weight();
+../Core/Src/freertos.c: 4 warnings, 0 errors
+linking...
+Program Size: Code=25716 RO-data=3264 RW-data=276 ZI-data=9068  
+FromELF: creating hex file...
+"lowpoject\lowpoject.axf" - 0 Error(s), 4 Warning(s).
+Build Time Elapsed:  00:00:16
+
+----------------------------------------
+>>> 鏂囦欢: flash_rate.log    鏃堕棿: 2026-12-02 09:41
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Failed!Error: Flash Download failed  -  "Cortex-M3"
+Flash Load finished at 09:41:29
+
+----------------------------------------
+>>> 鏂囦欢: flash_rate2.log    鏃堕棿: 2026-12-02 09:41
+----------------------------------------
+Load "lowpoject\\lowpoject.axf" 
+Erase Done.Programming Done.Verify OK.Flash Load finished at 09:41:43

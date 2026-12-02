@@ -49,6 +49,10 @@ extern uint32_t	pi_weight;		        //皮重
  * 以下变量会被 UART 接收回调/EXTI 中断写入、任务读取,
  * M3 上 32 位对齐访问本身原子,volatile 用于保证跨中断可见性 */
 volatile uint32_t showpiweight = 0;
+/*净重公式(全工程唯一):net = weight − showpiweight。
+ *weight 已含零点追踪修正——追踪直接移动 pi_weight(ADC 域真实零点),
+ *漂移经 HX711_DriftD10() 以 d: 帧上报 F4;皮重 showpiweight 只由
+ *PC14/n: 改变,与零点彻底分离,不受追踪影响*/
 volatile uint32_t maxweight = 50u * WEIGHT_SCALE;
 volatile uint8_t kg = 0;
 char f1cbdata[7] = {0};   /*6 字节定长帧"w:9999"/"w:-999"最长 6 字符+NUL=7;
@@ -684,22 +688,22 @@ void connectF4Task0(void *argument)
 			HAL_UART_Transmit(&huart2,(uint8_t*)f1cbdata,6,0xFF);
 		}
 
-		/*—— v2.2 皮重/漂移回报 t:/d: ——
+		/*—— v2.1 皮重/漂移回报 t:/d: ——
 		 * t:<±g> 皮重(整数克):去皮/换料/链路恢复事件置位 tare_tx_req 立即发;
-		 *   零点追踪并入时按克粒度变化且距上次 ≥1s 才发(追踪为 0.5g/min 慢调,不刷屏)
-		 * d:<±0.1g> 零点漂移:每个追踪观察窗口结束发一帧(drift_tx_req);
-		 *   平时变化 ≥0.2g 且 ≥500ms 才发;投料中漂移不变,不产生帧
+		 *   皮重只由 PC14/n: 改变,零点追踪不触碰,平时不会变化
+		 * d:<±0.1g> 本次开机零点累计移动量(pi_weight − 开机基准):仅每个追踪
+		 *   观察窗口判定完成后发一帧(drift_tx_req);追踪未运行时 d: 不变化,
+		 *   不随秤面振动或残留料波动;F1 复位后从 0 重新起算
 		 * 6 字节帧限制:t 最大 ±9999 克,d 最大 ±999(=±99.9g)*/
 		{
 			static int32_t  prev_t_g  = 0x7FFFFFFF;   /*哨兵:上电必发一帧*/
-			static int32_t  prev_d10  = 0x7FFFFFFF;
-			static uint32_t t_last = 0, d_last = 0;
+			static uint32_t t_last = 0;
 			uint32_t now = HAL_GetTick();
 			int32_t t_g, d10;
 
 			taskENTER_CRITICAL();   /*weight/showpiweight 跨任务读:成对取快照*/
 			t_g = (int32_t)showpiweight / (int32_t)WEIGHT_SCALE;
-			d10 = ((int32_t)weight - (int32_t)showpiweight) * 10 / (int32_t)WEIGHT_SCALE;
+			d10 = HX711_DriftD10();
 			taskEXIT_CRITICAL();
 			if(t_g > 9999)  t_g = 9999;
 			if(d10 > 999)   d10 = 999;
@@ -715,12 +719,10 @@ void connectF4Task0(void *argument)
 				last_tx_tick = HAL_GetTick();
 				HAL_UART_Transmit(&huart2,(uint8_t*)f1cbdata,6,0xFF);
 			}
-			if(drift_tx_req ||
-			   (((d10 - prev_d10) >= 2 || (prev_d10 - d10) >= 2) &&
-			    ((now - d_last) >= 500u))){
+			/*漂移只在追踪观察窗口判定完成时上报(drift_tx_req 由追踪块置位),
+			 *不做净重变化触发——秤面振动/残留料/手碰秤不再产生 d: 帧*/
+			if(drift_tx_req){
 				drift_tx_req = 0;
-				prev_d10 = d10;
-				d_last = now;
 				memset(f1cbdata, 0, sizeof(f1cbdata));
 				snprintf(f1cbdata, sizeof(f1cbdata), "d:%d", (int)d10);
 				last_tx_tick = HAL_GetTick();
@@ -763,22 +765,22 @@ void HX711weightStartTask(void *argument)
 			Get_Weight();
 		}
 	//	fanl_Weight();
-		/*零点追踪(蠕变/温漂慢补偿,DOCX 5.2):仅在空秤待机时把皮重朝实测值
-		 *限速靠拢(ZT_RATE_GPM_X10×0.1g/min),OLED 净重同步变化。防误判四重门:
+		/*零点追踪(蠕变/温漂慢补偿,DOCX 5.2):仅在空秤待机时把 ADC 域真实零点
+		 *pi_weight 朝消除净残差的方向限速靠拢(每窗口步进 = 0.5g/min × 窗口秒),
+		 *weight/净重自动跟随,PC14 后净重立刻干净归 0。防误判四重门:
 		 * 1) 未投料(kg=0)且传感器/皮重正常;
 		 * 2) 净重绝对值 < ZT_DRIFT_LIMIT_CNT(2g)——残留料/手扶秤永不追踪;
 		 * 3) 连续空闲 par.zt_idle_s 秒(p:2)后才启动;
 		 * 4) 观察窗口 par.zt_window_s 秒(p:3)内波动 ≤ ZT_STABLE_BAND_CNT——
 		 *    振动/触碰期重新计时。
 		 *限速保证误判时读数每分钟最多变化 0.5g,操作员可发现并手动去皮(PC14,
-		 *手动去皮优先级高于追踪)。追踪只调 showpiweight(克域皮重),不动
-		 *pi_weight(ADC 域偏置),Get_Tare 流程不受影响*/
+		 *去皮只动 showpiweight,零点与漂移历史不动,F1 复位才重新起算)。
+		 *漂移量 = pi_weight − 开机基准(HX711_DriftD10 换算 0.1g),经 d: 帧上报*/
 		{
 			static uint32_t zt_last_s = 0;    /*窗口采样节拍(1s 一拍)*/
 			static uint32_t zt_idle_t0 = 0;   /*连续空闲起始时刻*/
 			static uint16_t zt_win[ZT_WINDOW_MAX];   /*窗口内 |净重| 样本*/
 			static uint8_t  zt_win_len = 0, zt_win_idx = 0;
-			static int32_t  zt_acc_mg = 0;    /*追踪量累积(mg),满 1 个内部计数调整 1 步*/
 			if(!HX711_TareReady()){
 				zt_idle_t0 = now; zt_win_len = 0; zt_win_idx = 0;
 			}else if((kg == 0) && !HX711_FaultActive()){
@@ -798,32 +800,39 @@ void HX711weightStartTask(void *argument)
 					             ? (uint8_t)par.zt_window_s : (uint8_t)ZT_WINDOW_MAX;
 					if(zt_win_len >= need){
 						uint16_t zmx = 0u, zmn = 0xFFFFu;
+						/*读最近 need 个样本(环形:基准=下一写位前移 need 个槽)。
+						 *不能读固定槽 0..need-1——缓冲长 60,固定槽 60 秒才轮换
+						 *一次,会读到陈旧样本导致误判"稳定"*/
+						uint8_t zbase = (uint8_t)((zt_win_idx + ZT_WINDOW_MAX - need)
+						              % ZT_WINDOW_MAX);
 						for(uint8_t zi = 0; zi < need; zi++){
-							if(zt_win[zi] > zmx) zmx = zt_win[zi];
-							if(zt_win[zi] < zmn) zmn = zt_win[zi];
+							uint16_t sv = zt_win[(uint8_t)((zbase + zi) % ZT_WINDOW_MAX)];
+							if(sv > zmx) zmx = sv;
+							if(sv < zmn) zmn = sv;
 						}
 						if((uint32_t)(zmx - zmn) <= ZT_STABLE_BAND_CNT){
-							/*空秤且稳定:皮重限速朝实测值靠拢,净重趋向 0*/
-							zt_acc_mg += (int32_t)((uint32_t)ZT_RATE_GPM_X10 * 100u / 60u);
-							int32_t count_mg = (int32_t)(1000u / WEIGHT_SCALE);
-							if(zt_acc_mg >= count_mg){
-								zt_acc_mg -= count_mg;
-								/*showpiweight 亦被 RX ISR(n: 换料)写:RMW 加临界区保护,
-								 *避免换料瞬间丢失/覆盖一次追踪步进*/
-								taskENTER_CRITICAL();
-								if(znet > 0){
-									showpiweight++;
-								}else if((znet < 0) && (showpiweight > 0u)){
-									showpiweight--;   /*防 uint32 下溢*/
-								}
-								taskEXIT_CRITICAL();
+							/*空秤且稳定:零点步进 0.5g/min×窗口秒(ADC 计数),
+							 *方向朝消除残差;1 count≈3.16mg,步进平滑无跳变*/
+							int32_t step = (int32_t)((uint64_t)par.zt_window_s
+							             * 10000000u * ZT_RATE_GPM_X10
+							             / (600u * (uint64_t)hx711_xishu));
+							if(step < 1) step = 1;
+							if(znet > 0){
+								HX711_ZeroAdjust(step);
+							}else if(znet < 0){
+								HX711_ZeroAdjust(-step);
 							}
+							/*窗口计数清零:重新采满下一个完整窗口再判——每窗口
+							 *只步进一次,严格 0.5g/min(否则填满后每 1s 判一次,
+							 *实际速率 = 设计值 × 窗口秒数倍)*/
+							zt_win_len = 0;
+							/*稳定的观察窗口判定完成:上报一帧当前累计漂移 d:(F4 Screen5 显示);
+							 *不稳定/非空秤判定不发帧,F4 保持上次值*/
+							drift_tx_req = 1;
 						}else{
-							/*窗口内不稳定(振动/触碰):重新计时*/
+							/*窗口内不稳定(振动/触碰):重新计时,不发 d: 帧*/
 							zt_idle_t0 = now; zt_win_len = 0; zt_win_idx = 0;
 						}
-						/*观察窗口判定完成:上报一帧当前漂移 d:(F4 Screen5 显示)*/
-						drift_tx_req = 1;
 					}
 				}
 			}else{
@@ -920,6 +929,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size){
                 cur_ing = (uint8_t)ing_no;
                 showpiweight = weight;   /*换料即去皮:上次料的累计并入皮重*/
                 tare_tx_req = 1;         /*换料即去皮:皮重变化,立即上报 t:*/
+                /*零点 pi_weight 不动:漂移是秤的属性,与料无关(见追踪块)*/
                 kg = 0;
                 topup_failed = 0;
                 overshot_latch = 0;
@@ -1004,7 +1014,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
         /*PC14 手动去皮(单次按下即生效):当前总重量记为皮重——
          *净重(OLED/串口/投料判定)立刻归零,与 n: 换料即去皮同一语义。
          *保留 50ms 软消抖;weight 为 32 位对齐读取,ISR 中直接赋值原子安全。
-         *与零点追踪写同一变量:按下瞬间即覆盖追踪的缓慢调整*/
+         *零点 pi_weight 不动:皮重以按下瞬间为准,漂移历史保持连续*/
         uint32_t now = HAL_GetTick();
         if((now - last_tick_pc14) >= 50u){
             last_tick_pc14 = now;

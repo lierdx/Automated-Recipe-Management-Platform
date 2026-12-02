@@ -31,6 +31,7 @@
 #include "lv_port_indev.h"
 #include "ui.h"
 #include "ui_app.h"
+#include "mb_server.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -52,21 +53,27 @@
 /* USER CODE BEGIN Variables */
 
 /* USER CODE END Variables */
-
-/* Definitions for connetF1 (UART framing / command task) */
+/* Definitions for connetF1 */
 osThreadId_t connetF1Handle;
 const osThreadAttr_t connetF1_attributes = {
   .name = "connetF1",
-  .stack_size = 256 * 4,
+  .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
-
-/* Definitions for RefreshScreen (LVGL owner task) */
+/* Definitions for RefreshScreen */
 osThreadId_t RefreshScreenHandle;
 const osThreadAttr_t RefreshScreen_attributes = {
   .name = "RefreshScreen",
-  .stack_size = 1536 * 4,
+  .stack_size = 1024 * 4,
   .priority = (osPriority_t) osPriorityLow,
+};
+
+/* Definitions for mbServer (Modbus TCP :502, netconn blocking API) */
+osThreadId_t mbServerHandle;
+const osThreadAttr_t mbServer_attributes = {
+  .name = "mbServer",
+  .stack_size = 1024 * 4,
+  .priority = (osPriority_t) osPriorityBelowNormal,
 };
 
 /* Private function prototypes -----------------------------------------------*/
@@ -77,6 +84,7 @@ const osThreadAttr_t RefreshScreen_attributes = {
 void connetF1Task(void *argument);
 void RefreshScreenTask(void *argument);
 
+extern void MX_LWIP_Init(void);
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
 /* Hook prototypes */
@@ -133,6 +141,9 @@ void MX_FREERTOS_Init(void) {
   /* creation of RefreshScreen */
   RefreshScreenHandle = osThreadNew(RefreshScreenTask, NULL, &RefreshScreen_attributes);
 
+  /* creation of mbServer (Modbus TCP :502) */
+  mbServerHandle = osThreadNew(MBServer_Task, NULL, &mbServer_attributes);
+
   /* USER CODE BEGIN RTOS_THREADS */
 
   /* add threads, ... */
@@ -153,6 +164,8 @@ void MX_FREERTOS_Init(void) {
 /* USER CODE END Header_connetF1Task */
 void connetF1Task(void *argument)
 {
+  /* init code for LWIP */
+  MX_LWIP_Init();
   /* USER CODE BEGIN connetF1Task */
   (void)argument;
 
@@ -193,6 +206,10 @@ void RefreshScreenTask(void *argument)
     {
       refresh_div = 0U;
       ui_Screen1_refresh();
+      /* Screen5(零点设置)皮重/漂移实时跟随 t:/d: 帧:停留期间同步刷新。
+       * 此前仅进入页面时刷新一次,数据变化必须退出重进才可见 */
+      if(lv_scr_act() == ui_Screen5)
+        ui_Screen5_refresh();
     }
 
     vTaskDelayUntil(&xLastWakeTime, pdMS_TO_TICKS(5));
@@ -204,3 +221,4 @@ void RefreshScreenTask(void *argument)
 /* USER CODE BEGIN Application */
 
 /* USER CODE END Application */
+

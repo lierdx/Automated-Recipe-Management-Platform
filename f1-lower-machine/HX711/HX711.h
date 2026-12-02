@@ -17,5 +17,15 @@ uint8_t HX711_FaultActive(void);
  * 未就绪期间 Get_Weight 不更新重量,任务侧持续重试 Get_Tare,
  * 防止 pi_weight=0 时把偏移二进制中点误算成 ≈27000 的假净重 */
 uint8_t HX711_TareReady(void);
+/* 标定系数(1e7 除数域):Get_Weight 与漂移换算共用 */
+extern uint32_t hx711_xishu;
+/* 零点微调(ADC 域,counts):零点追踪每步直接移动 pi_weight。
+ * 正=零点上移(秤偏重的补偿方向),负=下移;限幅 1..0xFFFFFF。
+ * 仅 HX711weightTask 单任务写,无需临界区 */
+void HX711_ZeroAdjust(int32_t counts);
+/* 本次开机累计零点漂移,0.1g 为单位(四舍五入,带符号):
+ * = (pi_weight − 开机基准) × xishu / 1e7 × 10。
+ * 开机基准在 Get_Tare 首次成功时快照;PC14/n: 不动零点,漂移历史连续 */
+int32_t HX711_DriftD10(void);
 #endif
 
