@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>配料机网络监控</title>
+<style>
+  :root {
+    --bg: #0F1A2B;        /* 主背景 深蓝黑 */
+    --card: #14233A;      /* 卡片背景 */
+    --card2: #1B2C46;     /* 卡片内嵌区域 */
+    --border: #22375A;
+    --text: #D6E4F0;
+    --muted: #7C90AC;
+    --red: #E8483C;
+    --orange: #EFAA17;
+    --green: #27C97A;
+    --bluegray: #5B7A9D;
+    --accent: #2E9BFF;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    font-size: 14px;
+    min-height: 100vh;
+  }
+  /* ===== 断线置灰 + 顶部黄条 ===== */
+  body.disc #app { pointer-events: none; filter: grayscale(.75) brightness(.6); }
+  #banner {
+    display: none;
+    position: sticky; top: 0; z-index: 60;
+    background: var(--orange); color: #201400;
+    text-align: center; padding: 8px; font-weight: bold;
+  }
+  body.disc #banner { display: block; }
+  #app { max-width: 1180px; margin: 0 auto; padding: 16px 20px 40px; }
+
+  header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 2px 14px;
+  }
+  .logo { font-size: 20px; font-weight: bold; letter-spacing: 2px; }
+  .conn { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+  .dot.on { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .tag { background: var(--card2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 8px; font-size: 12px; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px;
+  }
+  .span2 { grid-column: span 2; }
+  .card-title { color: var(--muted); font-size: 13px; margin-bottom: 12px; letter-spacing: 1px; }
+
+  /* ===== 主状态卡 ===== */
+  .state-big {
+    font-size: 52px; font-weight: bold; text-align: center;
+    padding: 18px 0 14px; letter-spacing: 6px;
+  }
+  .st-danger { color: var(--red); text-shadow: 0 0 18px rgba(232,72,60,.45); }
+  .st-warn   { color: var(--orange); text-shadow: 0 0 18px rgba(239,170,23,.35); }
+  .st-run    { color: var(--green); text-shadow: 0 0 18px rgba(39,201,122,.4); }
+  .st-idle   { color: var(--bluegray); }
+  .kv {
+    display: grid; grid-template-columns: auto 1fr auto 1fr;
+    gap: 6px 10px; background: var(--card2);
+    border-radius: 8px; padding: 10px 12px; font-size: 13px;
+  }
+  .kv span { color: var(--muted); }
+  .kv b { font-weight: normal; text-align: right; font-variant-numeric: tabular-nums; }
+  #statusCard { transition: border-color .3s; }
+  #statusCard.st-danger { border-color: var(--red); }
+  #statusCard.st-warn { border-color: var(--orange); }
+  #statusCard.st-run { border-color: var(--green); }
+
+  /* 状态变化闪烁 */
+  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+  .blink { animation: blink .5s ease-in-out 3; }
+
+  /* ===== 完成横幅 ===== */
+  .banner-done {
+    grid-column: span 3;
+    background: rgba(39,201,122,.12); border: 1px solid var(--green);
+    border-radius: 10px; padding: 12px 16px;
+    display: flex; justify-content: space-between; align-items: center;
+    color: var(--green); font-size: 16px; font-weight: bold; letter-spacing: 2px;
+  }
+
+  /* ===== 进度条 ===== */
+  .mat-row {
+    display: grid; grid-template-columns: 64px 1fr 170px;
+    align-items: center; gap: 12px;
+    padding: 9px 10px; border-radius: 8px; margin-bottom: 8px;
+    border: 1px solid transparent;
+  }
+  .mat-row.current { background: rgba(46,155,255,.08); border-color: var(--accent); }
+  .mat-row .name { color: var(--muted); }
+  .mat-row.current .name { color: var(--accent); font-weight: bold; }
+  .bar { height: 14px; background: var(--card2); border-radius: 7px; overflow: hidden; }
+  .fill {
+    height: 100%; width: 0;
+    background: linear-gradient(90deg, #1F6FB2, var(--accent));
+    border-radius: 7px; transition: width .4s;
+  }
+  .fill.done { background: var(--green); }
+  .mat-val { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); font-size: 13px; }
+  .mat-val small { color: var(--muted); }
+  .total-big { font-size: 30px; font-weight: bold; text-align: center; padding: 8px 0 14px; font-variant-numeric: tabular-nums; }
+  .total-big small { font-size: 14px; color: var(--muted); font-weight: normal; }
+
+  /* ===== 控制按钮 ===== */
+  .btn-row { display: flex; gap: 10px; margin-bottom: 12px; }
+  button {
+    font-family: inherit; font-size: 15px; cursor: pointer;
+    background: var(--card2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px 0;
+    flex: 1; transition: opacity .2s, transform .05s;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:active:not(:disabled) { transform: scale(.97); }
+  button:disabled { opacity: .35; cursor: not-allowed; }
+  #btnStart { background: rgba(39,201,122,.15); border-color: rgba(39,201,122,.5); color: var(--green); }
+  #btnStop  { background: rgba(91,122,157,.15); border-color: rgba(91,122,157,.5); color: var(--text); }
+  .estop {
+    width: 100%; padding: 18px 0; flex: none;
+    font-size: 22px; font-weight: bold; letter-spacing: 12px; text-indent: 12px;
+    background: var(--red); color: #fff; border: none;
+    border-radius: 10px; box-shadow: 0 0 16px rgba(232,72,60,.35);
+  }
+  .estop:hover:not(:disabled) { border: none; filter: brightness(1.15); }
+
+  /* ===== 输入 ===== */
+  .form-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .form-row label { width: 92px; color: var(--muted); font-size: 13px; flex: none; }
+  .form-row input {
+    flex: 1; min-width: 0;
+    background: var(--card2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; font-size: 14px; font-family: inherit;
+  }
+  .form-row input:focus { outline: none; border-color: var(--accent); }
+  .form-row input.invalid { border-color: var(--red); }
+  .form-row .unit { color: var(--muted); font-size: 12px; width: 34px; flex: none; }
+  .save-btn { width: 100%; margin-top: 4px; background: rgba(46,155,255,.15); border-color: rgba(46,155,255,.5); color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+
+  /* ===== 断线遮罩 ===== */
+  #overlay { display: none; }
+  body.disc #overlay { display: block; position: fixed; inset: 0; z-index: 40; }
+
+  /* ===== 急停确认弹窗 ===== */
+  #modalMask {
+    display: none; position: fixed; inset: 0; z-index: 100;
+    background: rgba(5,10,20,.7); align-items: center; justify-content: center;
+  }
+  #modalMask.show { display: flex; }
+  .modal {
+    width: 360px; background: var(--card); border: 1px solid var(--red);
+    border-radius: 12px; padding: 24px; text-align: center;
+  }
+  .modal h3 { color: var(--red); font-size: 18px; margin-bottom: 12px; letter-spacing: 2px; }
+  .modal p { color: var(--text); margin-bottom: 20px; line-height: 1.7; }
+  .modal .btn-row { margin-bottom: 0; }
+  #btnEstopYes { background: var(--red); color: #fff; border: none; }
+  #btnEstopNo { background: var(--card2); }
+
+  /* ===== Toast ===== */
+  #toasts { position: fixed; right: 18px; bottom: 18px; z-index: 120; display: flex; flex-direction: column; gap: 8px; }
+  .toast {
+    background: var(--card2); border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    padding: 10px 16px; border-radius: 8px; min-width: 220px;
+    animation: slideIn .25s ease;
+  }
+  .toast.ok { border-left-color: var(--green); }
+  .toast.warn { border-left-color: var(--orange); }
+  .toast.err { border-left-color: var(--red); }
+  @keyframes slideIn { from { transform: translateX(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+</style>
+</head>
+<body>
+
+<div id="banner">连接断开，正在重连...</div>
+
+<div id="app">
+  <header>
+    <div class="logo">配料机网络监控</div>
+    <div class="conn">
+      <span class="tag hidden" id="modeTag" style="display:none">MOCK</span>
+      <span id="connText">未连接</span>
+      <span class="dot" id="connDot"></span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- 主状态卡 -->
+    <section class="card" id="statusCard">
+      <div class="card-title">运行状态</div>
+      <div class="state-big st-idle" id="stateBig">--</div>
+      <div class="kv">
+        <span>故障码</span><b id="faultVal">--</b>
+        <span>当前料号</span><b id="matVal">--</b>
+        <span>皮重</span><b id="tareVal">--</b>
+        <span>零点漂移</span><b id="driftVal">--</b>
+      </div>
+    </section>
+
+    <!-- 三料进度 -->
+    <section class="card span2">
+      <div class="card-title">各料进度（累计 / 目标）</div>
+      <div class="mat-row" id="matRow0">
+        <span class="name">料 1</span>
+        <div class="bar"><div class="fill" id="fill0"></div></div>
+        <div class="mat-val" id="val0">0 / - g <small>0%</small></div>
+      </div>
+      <div class="mat-row" id="matRow1">
+        <span class="name">料 2</span>
+        <div class="bar"><div class="fill" id="fill1"></div></div>
+        <div class="mat-val" id="val1">0 / - g <small>0%</small></div>
+      </div>
+      <div class="mat-row" id="matRow2">
+        <span class="name">料 3</span>
+        <div class="bar"><div class="fill" id="fill2"></div></div>
+        <div class="mat-val" id="val2">0 / - g <small>0%</small></div>
+      </div>
+    </section>
+
+    <!-- 总进度 -->
+    <section class="card">
+      <div class="card-title">总进度（三料合计 / 三目标合计）</div>
+      <div class="total-big" id="totalText">0 <small>/ - g</small></div>
+      <div class="bar" style="height:18px"><div class="fill" id="totalFill"></div></div>
+    </section>
+
+    <!-- 控制 -->
+    <section class="card">
+      <div class="card-title">控制</div>
+      <div class="btn-row">
+        <button id="btnStart" disabled>启 动</button>
+        <button id="btnStop" disabled>停 止</button>
+      </div>
+      <button class="estop" id="btnEstop" disabled>急停</button>
+    </section>
+
+    <!-- 目标编辑 -->
+    <section class="card">
+      <div class="card-title">目标重量（1~9999 g）</div>
+      <div class="form-row"><label>料 1 目标</label><input type="number" id="t0" min="1" max="9999" step="1"><span class="unit">g</span></div>
+      <div class="form-row"><label>料 2 目标</label><input type="number" id="t1" min="1" max="9999" step="1"><span class="unit">g</span></div>
+      <div class="form-row"><label>料 3 目标</label><input type="number" id="t2" min="1" max="9999" step="1"><span class="unit">g</span></div>
+      <button class="save-btn" id="btnTargets" disabled>保存目标</button>
+      <div class="hint">保存后自动写入 0x0020~0x0022 并回读验证</div>
+    </section>
+
+    <!-- 参数面板 -->
+    <section class="card span2">
+      <div class="card-title">参数面板（保存后自动批量下发下位机并保存 Flash）</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:0 18px">
+        <div class="form-row"><label>快慢切换点</label><input type="number" id="pSwitch" min="50" max="95" step="1"><span class="unit">%</span></div>
+        <div class="form-row"><label>追踪门槛</label><input type="number" id="pIdle" min="1" max="999" step="1"><span class="unit">秒</span></div>
+        <div class="form-row"><label>观察窗口</label><input type="number" id="pWin" min="1" max="60" step="1"><span class="unit">秒</span></div>
+        <div class="form-row"><label>料1 正允差</label><input type="number" id="pP0" min="0" max="999" step="1"><span class="unit">g</span></div>
+        <div class="form-row"><label>料2 正允差</label><input type="number" id="pP1" min="0" max="999" step="1"><span class="unit">g</span></div>
+        <div class="form-row"><label>料3 正允差</label><input type="number" id="pP2" min="0" max="999" step="1"><span class="unit">g</span></div>
+        <div class="form-row"><label>料1 负允差</label><input type="number" id="pN0" min="0" max="999" step="1"><span class="unit">g</span></div>
+        <div class="form-row"><label>料2 负允差</label><input type="number" id="pN1" min="0" max="999" step="1"><span class="unit">g</span></div>
+        <div class="form-row"><label>料3 负允差</label><input type="number" id="pN2" min="0" max="999" step="1"><span class="unit">g</span></div>
+      </div>
+      <button class="save-btn" id="btnParams" disabled>保存参数（写入 0x0030~0x0038）</button>
+    </section>
+  </main>
+</div>
+
+<div id="overlay"></div>
+
+<!-- 急停二次确认弹窗 -->
+<div id="modalMask">
+  <div class="modal">
+    <h3>确认执行急停？</h3>
+    <p>将向设备写入命令 <b>0x0100 = 3</b><br>所有输出立即停止，设备进入急停锁定状态</p>
+    <div class="btn-row">
+      <button id="btnEstopNo">取 消</button>
+      <button id="btnEstopYes">确认急停</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+'use strict';
+// ================= 状态定义 =================
+const STATE_INFO = {
+  0: { name: '待机',   cls: 'st-idle' },
+  1: { name: '运行中', cls: 'st-run' },
+  2: { name: '完成',   cls: 'st-idle' },
+  3: { name: '超差',   cls: 'st-warn' },
+  4: { name: '欠差',   cls: 'st-warn' },
+  5: { name: '急停',   cls: 'st-danger' },
+  6: { name: '称重异常', cls: 'st-danger' },
+  7: { name: '主控失联', cls: 'st-danger' },
+  8: { name: 'F1失联', cls: 'st-warn' },
+};
+const FAULT_TEXT = { 0: '正常', 1: '称重异常', 2: '主控失联', 3: '欠差锁定', 4: '超差锁定' };
+const $ = (id) => document.getElementById(id);
+
+let ws = null;
+let connected = false;
+let curState = null;       // 最近一次状态字
+let targets = [null, null, null]; // 设备当前目标
+
+// ================= Toast =================
+function toast(msg, type = 'info', ms = 3200) {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = msg;
+  $('toasts').appendChild(el);
+  setTimeout(() => el.remove(), ms);
+}
+
+// ================= WebSocket =================
+function connectWs() {
+  ws = new WebSocket('ws://' + location.host);
+  ws.onopen = () => {};
+  ws.onclose = () => { setConn(false); setTimeout(connectWs, 2000); };
+  ws.onerror = () => ws.close();
+  ws.onmessage = (e) => {
+    let msg; try { msg = JSON.parse(e.data); } catch (_) { return; }
+    if (msg.type === 'conn') setConn(msg.connected, msg);
+    else if (msg.type === 'data') render(msg.snapshot, msg.params);
+    else if (msg.type === 'params') applyParams(msg.params);
+    else if (msg.type === 'writeResult') onWriteResult(msg);
+  };
+}
+function send(obj) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+
+function setConn(on, msg) {
+  connected = on;
+  document.body.classList.toggle('disc', !on);
+  $('connDot').classList.toggle('on', on);
+  $('connText').textContent = on ? ('已连接 ' + (msg && msg.host ? msg.host : '')) : '未连接';
+  $('modeTag').style.display = (msg && msg.mock) ? '' : 'none';
+  updateControls();
+  if (on) toast('设备连接成功', 'ok');
+  else toast('设备连接断开', 'warn');
+}
+
+function updateControls() {
+  // 启动条件校验：急停(5)/称重异常(6)/主控失联(7) 时禁用启动
+  const startBlocked = [5, 6, 7].includes(curState);
+  $('btnStart').disabled = !connected || startBlocked;
+  $('btnStop').disabled = !connected;
+  $('btnEstop').disabled = !connected;
+  $('btnTargets').disabled = !connected;
+  $('btnParams').disabled = !connected;
+}
+
+// ================= 渲染 =================
+function render(s, params) {
+  // --- 状态卡 ---
+  const info = STATE_INFO[s.state] || { name: '未知(' + s.state + ')', cls: 'st-warn' };
+  const card = $('statusCard'), big = $('stateBig');
+  const prevCls = big.className.replace('state-big', '').trim();
+  big.textContent = info.name;
+  big.className = 'state-big ' + info.cls;
+  card.className = 'card ' + info.cls;
+  if (curState !== null && curState !== s.state) {
+    // 状态变化闪烁提示
+    card.classList.add('blink');
+    setTimeout(() => card.classList.remove('blink'), 1600);
+    toast('状态变更：' + (STATE_INFO[curState] ? STATE_INFO[curState].name : curState) + ' → ' + info.name,
+      info.cls === 'st-danger' ? 'err' : info.cls === 'st-warn' ? 'warn' : 'info');
+  }
+  curState = s.state;
+  $('faultVal').textContent = FAULT_TEXT[s.fault] !== undefined ? FAULT_TEXT[s.fault] : '码 ' + s.fault;
+  $('matVal').textContent = s.material >= 1 && s.material <= 3 ? '料 ' + s.material : '--';
+  $('tareVal').textContent = s.tare + ' g';
+  $('driftVal').textContent = s.drift.toFixed(1) + ' g';
+
+  // --- 三料进度 ---
+  const tg = params ? params.targets : targets;
+  for (let i = 0; i < 3; i++) {
+    const t = tg ? tg[i] : null;
+    const acc = s.acc[i];
+    const pct = t ? Math.min(100, Math.round(acc / t * 100)) : 0;
+    $('fill' + i).style.width = pct + '%';
+    $('fill' + i).classList.toggle('done', !!t && acc >= t);
+    $('val' + i).innerHTML = acc + ' / ' + (t === null ? '-' : t) + ' g <small>' + pct + '%</small>';
+    // 当前料号高亮
+    $('matRow' + i).classList.toggle('current', s.state === 1 && s.material === i + 1);
+  }
+  // --- 总进度 ---
+  const sumAcc = s.acc[0] + s.acc[1] + s.acc[2];
+  const sumTg = tg && tg.every(v => v) ? tg[0] + tg[1] + tg[2] : 0;
+  const tpct = sumTg ? Math.min(100, Math.round(sumAcc / sumTg * 100)) : 0;
+  $('totalText').innerHTML = sumAcc + ' <small>/ ' + (sumTg || '-') + ' g</small>';
+  $('totalFill').style.width = tpct + '%';
+
+  // --- 完成横幅 ---
+  showDone(s.state === 2);
+  updateControls();
+}
+
+let doneShown = false;
+function showDone(v) {
+  let b = $('doneBanner');
+  if (v && !doneShown) {
+    if (!b) {
+      b = document.createElement('section');
+      b.id = 'doneBanner';
+      b.className = 'banner-done';
+      b.innerHTML = '<span>本批完成</span>';
+      const btn = document.createElement('button');
+      btn.id = 'btnRestart'; btn.textContent = '重新开始';
+      btn.style.cssText = 'flex:none; padding:8px 22px;';
+      btn.onclick = () => { send({ type: 'command', cmd: 1 }); toast('已下发重新开始', 'info'); };
+      b.appendChild(btn);
+      $('statusCard').parentElement.insertBefore(b, $('statusCard'));
+    }
+    b.style.display = 'flex';
+    toast('本批配料完成', 'ok');
+  } else if (!v && b) {
+    b.style.display = 'none';
+  }
+  doneShown = v;
+}
+
+// ================= 参数/目标回填 =================
+function applyParams(p) {
+  if (!p) return;
+  targets = p.targets;
+  const set = (id, v) => { const el = $(id); if (el !== document.activeElement && el.value === '') el.value = v; };
+  for (let i = 0; i < 3; i++) set('t' + i, targets[i]);
+  set('pSwitch', p.switch); set('pIdle', p.trackIdle); set('pWin', p.trackWin);
+  p.ptol.forEach((v, i) => set('pP' + i, v));
+  p.ntol.forEach((v, i) => set('pN' + i, v));
+}
+
+// ================= 写操作 =================
+function onWriteResult(r) {
+  if (r.kind === 'command') {
+    if (!r.ok) { toast('命令执行失败：' + r.error, 'err'); return; }
+    if (r.cmd === 3) {
+      // 急停后确认状态变为 5
+      if (r.state === 5) toast('急停已执行，设备已进入急停状态', 'err');
+      else toast('急停指令已下发，但当前状态为 ' + (STATE_INFO[r.state] ? STATE_INFO[r.state].name : r.state) + '，请检查', 'warn');
+      $('modalMask').classList.remove('show');
+    } else if (r.cmd === 1) {
+      toast(r.state === 1 ? '设备已启动' : '启动指令已下发，当前状态：' + (STATE_INFO[r.state] || r.state).name, r.state === 1 ? 'ok' : 'info');
+    } else if (r.cmd === 2) {
+      toast(r.state === 0 ? '设备已停止' : '停止指令已下发', 'ok');
+    }
+  } else if (r.kind === 'targets') {
+    if (r.ok) toast('目标已写入并回读验证通过', 'ok');
+    else toast('目标写入失败：' + r.error, 'err');
+  } else if (r.kind === 'params') {
+    if (r.ok) toast('参数已保存，已同步到下位机', 'ok');
+    else toast('参数保存失败：' + r.error, 'err');
+  }
+}
+
+// 校验输入框并标红
+function readInputs(ids, min, max) {
+  const out = [];
+  for (const id of ids) {
+    const el = $(id);
+    const v = Number(el.value);
+    const ok = Number.isInteger(v) && v >= min && v <= max;
+    el.classList.toggle('invalid', !ok);
+    if (!ok) return null;
+    out.push(v);
+  }
+  return out;
+}
+
+$('btnStart').onclick = () => send({ type: 'command', cmd: 1 });
+$('btnStop').onclick = () => send({ type: 'command', cmd: 2 });
+
+// 急停：二次确认
+$('btnEstop').onclick = () => $('modalMask').classList.add('show');
+$('btnEstopNo').onclick = () => $('modalMask').classList.remove('show');
+$('btnEstopYes').onclick = () => send({ type: 'command', cmd: 3 });
+
+// 目标保存
+$('btnTargets').onclick = () => {
+  const vals = readInputs(['t0', 't1', 't2'], 1, 9999);
+  if (!vals) { toast('目标重量必须在 1~9999 之间的整数', 'warn'); return; }
+  send({ type: 'targets', values: vals });
+};
+
+// 参数保存
+$('btnParams').onclick = () => {
+  const sw = readInputs(['pSwitch'], 50, 95);
+  const idle = readInputs(['pIdle'], 1, 999);
+  const win = readInputs(['pWin'], 1, 60);
+  const p = readInputs(['pP0', 'pP1', 'pP2'], 0, 999);
+  const n = readInputs(['pN0', 'pN1', 'pN2'], 0, 999);
+  if (!sw || !idle || !win || !p || !n) {
+    const range = { pSwitch: '50~95 %', pIdle: '1~999 秒', pWin: '1~60 秒' };
+    const bad = ['pSwitch', 'pIdle', 'pWin', 'pP0', 'pP1', 'pP2', 'pN0', 'pN1', 'pN2'].find(id => $(id).classList.contains('invalid'));
+    toast('参数超范围：' + (range[bad] || '允差 0~999 g'), 'warn');
+    return;
+  }
+  send({ type: 'params', payload: { switch: sw[0], trackIdle: idle[0], trackWin: win[0], ptol: p, ntol: n } });
+};
+
+connectWs();
+</script>
+</body>
+</html>
