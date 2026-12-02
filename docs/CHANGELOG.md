@@ -1,5 +1,47 @@
 # 版本变更记录
 
+## v2.2（2026-12-02）
+
+本版三线并行：**F1 零点域重构与追踪修复**、**F4 固件网络化（LWIP + Modbus TCP 服务端）**、**新增 PC 上位机 dosing-hmi**。
+F1↔F4 UART 协议（帧格式/语义）无任何变化，F4 寄存器语义对上位机完全兼容。
+
+### 新增
+
+| 功能 | 位置 | 说明 |
+|---|---|---|
+| ETH + LWIP 协议栈接入 | F4 main.c / freertos.c | CubeMX 开启 ETH（RMII 模式）+ LWIP 中间件；PHY 使用 ST lan8742 组件（MDIO 自动扫描地址 0~31，与 LAN8720 寄存器兼容）；静态 IP 192.168.1.101/24，MEM_SIZE 10240，硬件校验和启用；MX_LWIP_Init() 由 CubeMX 注入 connetF1Task 开头 |
+| Modbus TCP 服务端 | F4 LVGL/UI/mb_server.c / .h（新增） | 基于 LWIP netconn API（阻塞模型）监听 TCP 502；单客户端串行服务，客户端断开或 30s 空闲超时后回 accept；支持 FC 0x03/0x06/0x10，非法请求回异常帧（功能码\|0x80 + 异常码 1/2/3）；虚拟寄存器设计——无镜像内存，读 = App_GetState()/App_GetParams() 实时快照翻译，写 = App_SetTarget()/App_SetParam()/App_RequestStart()/App_RequestStop()/App_RequestEstop() 真实副作用 |
+| 寄存器表 | mb_server.c | 0x0001 状态字（0待机 1运行 2完成 3超差 4欠差 5急停 6称重异常 7主控失联 8F1失联）0x0002 当前料号 0x0003 故障码 0x0004 皮重(整数克) 0x0005 零点漂移(0.1g) 0x0010~0x0012 三料累计 0x0013 总累计 0x0020~0x0022 三料目标（写=设目标）0x0030~0x0038 参数 p:1~9（批量写完一次性下发 F1）0x0100 命令寄存器（1=启动 2=停止 3=急停，只写、读恒为 0） |
+| TCP 粘包/拆包处理 | mb_server.c recv_bytes() | 内置 s_pend[300] 回推缓冲——读完目标字节数后 netbuf 剩余字节存入留给下一次；do-while 无条件排干全部 pbuf 链；MBAP 校验（协议号=0、len 2~254 防空 PDU）；响应整帧单次 netconn_write；新连接 pend_reset() 清残留防污染 |
+| Modbus 服务线程 | F4 freertos.c | mbServerHandle：栈 1024×4 字节、优先级 BelowNormal（低于 UI 与串口调度任务）；netconn 失败延时 1s 重试、accept 5s 超时喘息；串口调度独占权仍归 connetF1Task，Modbus 任务仅通过 App_* 接口访问状态；LVGL Screen5 参数页新增实时刷新钩子 |
+| PC 上位机 dosing-hmi | dosing-hmi/（仓库新增目录） | Node.js 网关（modbus-serial 连 192.168.1.101:502）+ WebSocket + 单页 Web 界面：状态卡按危险度配色（红/橙/绿/蓝灰）、三料进度条与总进度、急停二次确认+写后回读验证、目标 1~9999 与 9 项参数范围校验、int16 有符号解析（皮重/漂移可为负）、写事务互斥间隔≥100ms、600ms 轮询、断线 3s 自动重连+界面置灰提示、完成横幅；内置 --mock 模拟器供无硬件联调；部署见 dosing-hmi/使用说明.txt |
+
+### 修复
+
+| 问题 | 修复 |
+|---|---|
+| F1 追踪限速超标 5 倍 | v2.1 判定结构窗口填满后未清计数，每 1s 步进 41mg → 实际 2.5g/min（设计值 0.5g/min 的 5 倍）。修复：稳定判定完成后 zt_win_len=0 强制重采整窗，严格每窗口（默认 5s）步进一次 |
+| F1 环形缓冲陈旧样本误判 | 稳定性检查读固定槽 0..need-1，而环形缓冲长 60、60 秒才轮换，读到陈旧样本可能把抖动误判成"稳定"。修复：基准 = 写指针回退 N 槽（zbase=(zt_win_idx+ZT_WINDOW_MAX-need)%ZT_WINDOW_MAX），读"最近 N 个样本" |
+| F4 ETH PHY 永久复位（ping 不通） | PD3 为 ETH_RST 复位脚，strap 状态在复位上升沿锁存。修复：上电先拉低保持、初始化前拉高并延时 100ms |
+
+### 重构
+
+| 范围 | 内容 |
+|---|---|
+| F1 零点域 | 漂移补偿从独立变量并入 ADC 域零点：新增 pi_weight_ref（开机零点基准，Get_Tare() 首次成功时快照）、HX711_ZeroAdjust(int32_t counts)（追踪直接增减 pi_weight，1count≈3.16mg，钳位 1~0xFFFFFF）、HX711_DriftD10()（漂移=(pi_weight−pi_weight_ref)×31580÷10⁷，±5e6 半除数四舍五入到 0.1g，带符号）；删除 zt_offset 变量，4 处净重公式统一回归 net = weight − showpiweight。效果：皮重=纯操作员概念、零点=机器概念；PC14 去皮/换料后净重立即干净归 0 且漂移历史不丢；下游新增净重计算点不可能漏减 |
+| d: 帧触发点 | 移入"稳定判定"分支——振动/非空秤判定不通过则不发帧，F4 保持上次值（v2.1 在不稳定判定完成时也会发一帧值不变的 d:） |
+
+### 升级注意（行为变化）
+
+- 漂移追踪速率由（错误的）2.5g/min 修正为 0.5g/min，吸收同等漂移耗时 ×5
+- 稳定状态下 d: 帧频率由约每 1 秒一帧变为每窗口（默认 5 秒）一帧
+- PC14 去皮 / n: 换料后净重显示立即归 0（v2.1 显示 −漂移残留）；d: 不清零，除 F1 复位外持续累计
+- F4 Modbus 已知取舍：寄存器 uint16，皮重/重量 int32 超 ±32767g 截断（皮重场景不会超）；FC10 批量写部分失败不回滚；同一时刻仅 1 个客户端；命令寄存器 0x0100 读恒为 0
+- 烧录注意：J-Link "Reset and Run" 不生效，烧录后需用 J-Link Commander 执行 r/g 复位运行
+- F1↔F4 无需同版本部署：UART 协议未变，F4 侧对 F1 完全兼容、无需任何修改
+
+---
+
 ## v2.1（2026-11-30）
 
 ### 新增
