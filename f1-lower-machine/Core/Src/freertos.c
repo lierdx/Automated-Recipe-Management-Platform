@@ -652,6 +652,7 @@ void connectF4Task0(void *argument)
 		 * e:<0/1> 急停状态回报(1=已触发锁存,0=已复位)
 		 * k:<0/1> 运行状态回报(与 kg 一致)
 		 * r:<i>   当前料号回报(1~3)
+		 * y:1     换料就绪握手(complete 且秤面稳定,详见下方 y: 块注释)
 		 *初始值 0xFF:首次循环必发一轮,让 F4 上电即知 F1 全部状态*/
 		static uint8_t prev_f = 0xFFu, prev_e = 0xFFu, prev_k = 0xFFu, prev_r = 0xFFu;
 		uint8_t fault = 0;
@@ -729,6 +730,45 @@ void connectF4Task0(void *argument)
 				HAL_UART_Transmit(&huart2,(uint8_t*)f1cbdata,6,0xFF);
 			}
 		}
+
+		/*—— v2.2 换料就绪握手帧 y:1 ——
+		 *动机:旧流程 F4 按轮询 w: 重量下发下一料,会在秤面回弹/旧容器未换时
+		 *发 n:,皮重抓取时机错误,换料后净重异常(可为负)触发 F1 ing<0 守卫停泵。
+		 *改为:F1 在 complete 且秤面稳定(净重波动 ≤1g 持续 ≥1s)时发 y:1,
+		 *F4 收到后才下发 n:/o:。complete 后最多等 5s,超时也发(尽力而为);
+		 *首帧后每 1s 重发直至新料开始(complete 清零)或 30s 超时,抗丢帧;
+		 *F4 端按状态沿去重。旧 F1 固件无此帧,F4 需保留按重量轮询的回退路径*/
+		{
+			static uint8_t  prev_complete = 0;
+			static uint32_t y_t0 = 0;        /*complete 置位时刻*/
+			static uint32_t y_last = 0;      /*最近一次 y: 发送时刻(0=未发过)*/
+			static int32_t  y_ref = 0;       /*稳定判参考净重*/
+			static uint32_t y_ref_t0 = 0;    /*参考净重确立时刻*/
+			uint32_t now = HAL_GetTick();
+			int32_t ynet = (int32_t)weight - (int32_t)showpiweight;
+
+			if(complete && !prev_complete){          /*上升沿:重置握手状态*/
+				y_t0 = now; y_ref = ynet; y_ref_t0 = now; y_last = 0;
+			}
+			if(((ynet - y_ref) > (int32_t)WEIGHT_SCALE) ||
+			   ((y_ref - ynet) > (int32_t)WEIGHT_SCALE)){
+				y_ref = ynet; y_ref_t0 = now;        /*波动超 1g:换参考重新计时*/
+			}
+			prev_complete = complete ? 1u : 0u;
+
+			if(complete && ((now - y_t0) < 30000u)){  /*30s 后放弃,不再重发*/
+				uint8_t stable  = ((now - y_ref_t0) >= 1000u);  /*≥1s 波动≤1g*/
+				uint8_t timeout = ((now - y_t0)    >= 5000u);   /*最多等 5s*/
+				if((stable || timeout) &&
+				   ((y_last == 0u) || ((now - y_last) >= 1000u))){
+					y_last = now;
+					memset(f1cbdata, 0, sizeof(f1cbdata));
+					snprintf(f1cbdata, sizeof(f1cbdata), "y:1");
+					last_tx_tick = HAL_GetTick();
+					HAL_UART_Transmit(&huart2,(uint8_t*)f1cbdata,6,0xFF);
+				}
+			}
+		}
     osDelay(100);
 //		if(kg){
 //			if(weight < maxweight)weight++;
@@ -769,9 +809,13 @@ void HX711weightStartTask(void *argument)
 		 *pi_weight 朝消除净残差的方向限速靠拢(每窗口步进 = 0.5g/min × 窗口秒),
 		 *weight/净重自动跟随,PC14 后净重立刻干净归 0。防误判四重门:
 		 * 1) 未投料(kg=0)且传感器/皮重正常;
-		 * 2) 净重绝对值 < ZT_DRIFT_LIMIT_CNT(2g)——残留料/手扶秤永不追踪;
+		 * 2) 残差门分方向:正方向残差 < ZT_DRIFT_LIMIT_G(2g)——残留料/
+		 *    手扶秤永不追踪;负方向空秤(showpiweight=0)放宽到 ZT_NEG_MAX_G——
+		 *    载荷不可能为负,负偏差只可能是零点漂移(残差取自不钳位的
+		 *    hx711_raw_dev,负漂移不再被钳位藏住);门槛/残差全程 ADC counts,
+		 *    1g≈1e7/xishu≈316 counts,收敛精度 1 count≈3.16mg;
 		 * 3) 连续空闲 par.zt_idle_s 秒(p:2)后才启动;
-		 * 4) 观察窗口 par.zt_window_s 秒(p:3)内波动 ≤ ZT_STABLE_BAND_CNT——
+		 * 4) 观察窗口 par.zt_window_s 秒(p:3)内波动 ≤ ZT_STABLE_BAND_G——
 		 *    振动/触碰期重新计时。
 		 *限速保证误判时读数每分钟最多变化 0.5g,操作员可发现并手动去皮(PC14,
 		 *去皮只动 showpiweight,零点与漂移历史不动,F1 复位才重新起算)。
@@ -779,14 +823,29 @@ void HX711weightStartTask(void *argument)
 		{
 			static uint32_t zt_last_s = 0;    /*窗口采样节拍(1s 一拍)*/
 			static uint32_t zt_idle_t0 = 0;   /*连续空闲起始时刻*/
-			static uint16_t zt_win[ZT_WINDOW_MAX];   /*窗口内 |净重| 样本*/
+			static uint16_t zt_win[ZT_WINDOW_MAX];   /*窗口内 |残差| 样本(ADC counts)*/
 			static uint8_t  zt_win_len = 0, zt_win_idx = 0;
 			if(!HX711_TareReady()){
 				zt_idle_t0 = now; zt_win_len = 0; zt_win_idx = 0;
 			}else if((kg == 0) && !HX711_FaultActive()){
-				int32_t znet = (int32_t)weight - (int32_t)showpiweight;
+				/*ADC counts 换算:1g = 1e7/xishu ≈ 316.65 counts。运行时用
+				 *xishu 变量换算,标定系数调整后门槛自动跟随*/
+				uint32_t cnt_per_g = 10000000u / hx711_xishu;
+				/*皮重换算成 counts:showpiweight(克域) × 1e7 ÷ xishu,
+				 *整除误差 ≤1 count(≈3mg),可忽略*/
+				uint32_t tare_cnt = ((uint64_t)showpiweight * 10000000u) / hx711_xishu;
+				/*残差(ADC counts,有符号)= 原始偏差 − 去皮。残差全程 counts 域,
+				 *收敛精度 1 count≈3.16mg;克域转换整除截断会使静差退化到 ±1g*/
+				int32_t znet = hx711_raw_dev - (int32_t)tare_cnt;
 				uint32_t zabs = (znet >= 0) ? (uint32_t)znet : (uint32_t)(-znet);
-				if(zabs > ZT_DRIFT_LIMIT_CNT){
+				/*门 2 分方向:正偏差超 2g=残留料/载荷,绝不追踪;负偏差在空秤
+				 *(showpiweight=0)时只可能是零点漂移(载荷不能为负),放宽到
+				 *ZT_NEG_MAX_G,否则夜间漂移超过 2g 后追踪永久卡死。
+				 *showpiweight>0 时的负偏差(拿走已去皮载荷)仍按 2g 处理,不误吞*/
+				uint32_t zlim = ((znet < 0) && (showpiweight == 0u))
+				              ? (ZT_NEG_MAX_G * cnt_per_g)
+				              : (ZT_DRIFT_LIMIT_G * cnt_per_g);
+				if(zabs > zlim){
 					/*非空秤(残留料/载荷):重置空闲计时与观察窗,绝不追踪*/
 					zt_idle_t0 = now; zt_win_len = 0; zt_win_idx = 0;
 				}else if((now - zt_idle_t0) < ((uint32_t)par.zt_idle_s * 1000u)){
@@ -810,7 +869,7 @@ void HX711weightStartTask(void *argument)
 							if(sv > zmx) zmx = sv;
 							if(sv < zmn) zmn = sv;
 						}
-						if((uint32_t)(zmx - zmn) <= ZT_STABLE_BAND_CNT){
+						if((uint32_t)(zmx - zmn) <= (ZT_STABLE_BAND_G * cnt_per_g)){
 							/*空秤且稳定:零点步进 0.5g/min×窗口秒(ADC 计数),
 							 *方向朝消除残差;1 count≈3.16mg,步进平滑无跳变*/
 							int32_t step = (int32_t)((uint64_t)par.zt_window_s

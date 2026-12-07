@@ -55,6 +55,34 @@ static uint8_t      s_params_dirty;
 /* 自动换料序列进行中（App_Process 私有，UI 通过 cmd_running 观察） */
 static uint8_t s_feeding;
 
+/* ---- v2.2 换料握手状态机（App_Process 私有）----
+ * RUN     当前料运行中：重量到目标先发 o:0 停泵（停泵时机不变），
+ *         再等 F1 的 y:1 就绪握手才派发下一料；y:1 先到则以 F1 为准直接派发
+ * WAITY   已发 o:0，等 y:1；10s 超时回退旧"按重量轮询派发"（旧固件/丢帧兼容）
+ * CHGWAIT 已发 n:/w:（未发 o:1），等净重稳定（1s 窗口波动 ≤1g）后发 o:1；
+ *         15s 超时继续等待（本期 UI 不做提示，由用户决策）
+ * IDLE    序列未运行（s_feeding==0） */
+#define FEED_PHASE_IDLE    0U
+#define FEED_PHASE_RUN     1U
+#define FEED_PHASE_WAITY   2U
+#define FEED_PHASE_CHGWAIT 3U
+
+#define APP_Y_WAIT_TIMEOUT_MS  10000U /* y:1 等待超时：回退旧轮询派发 */
+#define APP_CHG_TIMEOUT_MS     15000U /* 换料确认总超时（超时后继续等待） */
+#define APP_CHG_STABLE_MS      1000U  /* 净重稳定判定窗口 */
+#define APP_CHG_STABLE_TOL_G   1      /* 窗口内波动容忍（g） */
+
+static uint8_t  s_feed_phase;   /* FEED_PHASE_xxx */
+static uint32_t s_phase_tick;   /* 当前阶段进入时刻（超时基准） */
+static uint8_t  s_y_ready;      /* y:1 就绪沿：解析器置位，状态机消费清零（重复帧去重） */
+
+/* 换料确认净重稳定监测（解析器 'w' 分支更新，100ms 一拍约 10 个样本） */
+static uint8_t  s_stab_active;  /* 稳定窗口已开始 */
+static uint8_t  s_stab_ok;      /* 窗口连续 1s 波动 ≤1g */
+static uint32_t s_stab_t0;
+static int32_t  s_stab_min;
+static int32_t  s_stab_max;
+
 /* 完成显示锁定：三料完成后等重量稳定（2s 不变）即冻结显示，
  * w: 回传不再改写 料3累计/实际重量/总进度，直到下一次开始清除 */
 #define APP_FREEZE_STABLE_MS 2000U
@@ -69,7 +97,8 @@ static volatile uint16_t s_rx_head;
 static volatile uint16_t s_rx_tail;
 
 /* ---- frame parser (only touched by App_Process) -------------------------
- * 接受前缀：w(重量) k(运行) r(料号) f(故障) e(急停状态)，其余字节用于重同步 */
+ * 接受前缀：w(重量) k(运行) r(料号) f(故障) e(急停状态) t(皮重) d(漂移)
+ *           y(换料就绪握手, v2.2)，其余字节用于重同步 */
 static char    s_frame_type;
 static uint8_t s_frame_have_colon;
 static uint8_t s_frame_neg;        /* t:/d: 负号标志 */
@@ -148,13 +177,64 @@ static void parser_finalize(void)
                         s_state.actual_g = value;
                         s_state.material_g[s_state.cur_material] = value;
                         s_state.has_weight = 1U;
+
+                        /* v2.2 换料确认：1s 滑窗波动监测（F1 已把负净重钳 0，
+                         * 故只需判波动）。窗口内波动超限即重置；连续 1s
+                         * 波动 ≤1g 置 s_stab_ok，状态机据此发 o:1 */
+                        if (s_feed_phase == FEED_PHASE_CHGWAIT)
+                        {
+                            uint32_t now = HAL_GetTick();
+
+                            if (s_stab_active == 0U)
+                            {
+                                s_stab_active = 1U;
+                                s_stab_t0 = now;
+                                s_stab_min = value;
+                                s_stab_max = value;
+                            }
+                            else
+                            {
+                                if (value < s_stab_min) s_stab_min = value;
+                                if (value > s_stab_max) s_stab_max = value;
+
+                                if ((s_stab_max - s_stab_min) > APP_CHG_STABLE_TOL_G)
+                                {
+                                    s_stab_t0 = now;    /* 扰动：窗口重开 */
+                                    s_stab_min = value;
+                                    s_stab_max = value;
+                                }
+                                else if ((uint32_t)(now - s_stab_t0) >= APP_CHG_STABLE_MS)
+                                {
+                                    s_stab_ok = 1U;
+                                }
+                            }
+                        }
                     }
                     else
                     {
                         s_state.rx_errors++;
+                        if (s_feed_phase == FEED_PHASE_CHGWAIT)
+                        {
+                            s_stab_active = 0U;     /* 异常帧视为扰动，窗口重开 */
+                        }
                     }
                 }
                 /* 锁定期间：只保链路，不改显示值 */
+                break;
+
+            case 'y':                       /* v2.2 换料就绪握手：本料完成且秤面稳定。
+                                             * F1 每 1s 重发，状态机按"沿"消费一次，
+                                             * 其余重复帧到达这里自动去重 */
+                if (value == 1)
+                {
+                    s_y_ready = 1U;
+                    s_state.last_rx_tick = HAL_GetTick();
+                    s_state.rx_frames++;
+                }
+                else
+                {
+                    s_state.rx_errors++;
+                }
                 break;
 
             case 'k':                       /* 运行状态回报 */
@@ -187,6 +267,7 @@ static void parser_finalize(void)
                         ((uint8_t)value == APP_FAULT_OVER))
                     {
                         s_feeding = 0U;
+                        s_feed_phase = FEED_PHASE_IDLE;
                         s_state.cmd_running = 0U;
                     }
                     s_state.last_rx_tick = HAL_GetTick();
@@ -204,6 +285,7 @@ static void parser_finalize(void)
                 {
                     /* F1 已锁存：本地同步停止序列 */
                     s_feeding = 0U;
+                    s_feed_phase = FEED_PHASE_IDLE;
                     s_state.cmd_running = 0U;
                 }
                 else
@@ -247,7 +329,7 @@ static void parser_feed(uint8_t c)
     if (s_frame_type == 0)
     {
         if ((c == 'w') || (c == 'k') || (c == 'r') || (c == 'f') ||
-            (c == 'e') || (c == 't') || (c == 'd'))
+            (c == 'e') || (c == 't') || (c == 'd') || (c == 'y'))
         {
             s_frame_type = (char)c;
         }
@@ -292,8 +374,10 @@ static void parser_feed(uint8_t c)
     parser_finalize();
 }
 
-/* 启动某料：n:<i> -> w:<目标> -> o:1（帧间 5ms） */
-static uint8_t start_material(uint8_t idx)
+/* 下发 n:<i> -> w:<目标>（帧间 5ms）并复位本料累计。o:1 由调用方决定：
+ * 手动启动立即发（原行为不变）；v2.2 自动派发则等换料确认后再发。
+ * 同时丢弃残留的 y:1 就绪沿并复位稳定监测（F1 收到 n: 后自身也会停发 y:1） */
+static uint8_t send_material_nw(uint8_t idx)
 {
     char body[8];
     int32_t target;
@@ -313,9 +397,6 @@ static uint8_t start_material(uint8_t idx)
     ok = tx_frame_gap(body);
     if (ok == 0U) return 0U;
 
-    ok = tx_frame_gap("o:1");
-    if (ok == 0U) return 0U;
-
     state_lock();
     s_state.cur_material = idx;
     s_state.target_g = target;
@@ -326,6 +407,25 @@ static uint8_t start_material(uint8_t idx)
     s_state.all_done = 0U;
     state_unlock();
 
+    s_y_ready = 0U;
+    s_stab_active = 0U;
+    s_stab_ok = 0U;
+
+    return 1U;
+}
+
+/* 启动某料：n:<i> -> w:<目标> -> o:1（帧间 5ms）。手动启动路径，行为与 v2.1 一致 */
+static uint8_t start_material(uint8_t idx)
+{
+    if (send_material_nw(idx) == 0U) return 0U;
+
+    if (tx_frame_gap("o:1") == 0U)
+    {
+        state_lock();
+        s_state.cmd_running = 0U;
+        state_unlock();
+        return 0U;
+    }
     return 1U;
 }
 
@@ -358,6 +458,47 @@ static uint8_t send_params(void)
     return ok;
 }
 
+/* 序列终止（重量到目标时发现欠差/超差锁存、派发失败等）。注意：只能在
+ * App_Process / handle_command 上下文调用（内部取互斥锁），解析器分支
+ * 里直接复位对应静态变量即可，不得调用本函数 */
+static void feed_terminate(void)
+{
+    s_feeding = 0U;
+    s_feed_phase = FEED_PHASE_IDLE;
+    state_lock();
+    s_state.cmd_running = 0U;
+    state_unlock();
+}
+
+/* 整批完成（末料收到完成触发，不再派发） */
+static void feed_finish_batch(void)
+{
+    s_feeding = 0U;
+    s_feed_phase = FEED_PHASE_IDLE;
+    state_lock();
+    s_state.cmd_running = 0U;
+    s_state.all_done = 1U;
+    state_unlock();
+}
+
+/* 派发下一料（v2.2：n:/w: 先发，o:1 等净重稳定）。返回 0=序列已终止 */
+static uint8_t feed_dispatch_next(uint8_t cur)
+{
+    if ((cur + 1U) < APP_MATERIAL_COUNT)
+    {
+        if (send_material_nw((uint8_t)(cur + 1U)) == 0U)
+        {
+            feed_terminate();
+            return 0U;
+        }
+        s_feed_phase = FEED_PHASE_CHGWAIT;
+        s_phase_tick = HAL_GetTick();
+        return 1U;
+    }
+    feed_finish_batch();
+    return 0U;
+}
+
 static void handle_command(const app_cmd_t *cmd)
 {
     uint8_t ok = 1U;
@@ -386,6 +527,7 @@ static void handle_command(const app_cmd_t *cmd)
                     state_unlock();
                     s_display_frozen = 0U;
                     s_freeze_val = 0;
+                    s_feed_phase = FEED_PHASE_RUN;  /* 料1 已 o:1，进入运行阶段 */
                 }
             }
             break;
@@ -393,6 +535,7 @@ static void handle_command(const app_cmd_t *cmd)
         case APP_CMD_STOP:
             ok = tx_frame("o:0");
             s_feeding = 0U;
+            s_feed_phase = FEED_PHASE_IDLE;
             state_lock();
             s_state.cmd_running = 0U;
             state_unlock();
@@ -401,6 +544,7 @@ static void handle_command(const app_cmd_t *cmd)
         case APP_CMD_ESTOP:
             ok = tx_frame("e:1");
             s_feeding = 0U;
+            s_feed_phase = FEED_PHASE_IDLE;
             state_lock();
             s_state.estop_req = 1U;
             s_state.cmd_running = 0U;
@@ -459,6 +603,10 @@ void App_Init(void)
     s_rx_head = 0U;
     s_rx_tail = 0U;
     s_feeding = 0U;
+    s_feed_phase = FEED_PHASE_IDLE;
+    s_y_ready = 0U;
+    s_stab_active = 0U;
+    s_stab_ok = 0U;
 
     if (s_state_lock == NULL)
     {
@@ -502,7 +650,12 @@ void App_Process(void)
         }
     }
 
-    /* 自动换料：当前料达到目标 -> o:0 -> 下一料 n:/w:/o:1；三料完成停机 */
+    /* 自动换料序列（v2.2 握手版）：
+     * RUN    重量到目标 -> o:0 停泵 -> WAITY；y:1 先到则以 F1 为准直接派发
+     * WAITY  等 y:1；10s 超时回退旧"按重量轮询派发"（旧固件兼容）
+     * CHGWAIT 等 w: 净重稳定（解析器 'w' 分支监测）-> o:1 -> RUN；
+     *         15s 超时继续等待（本期 UI 不提示，用户决策）
+     * 欠差/超差/急停/停止在各自分支终止序列 */
     if (s_feeding != 0U)
     {        uint8_t cur;
         int32_t target;
@@ -516,36 +669,88 @@ void App_Process(void)
         have = s_state.has_weight;
         state_unlock();
 
-        if ((have != 0U) && (actual >= target))
+        if (s_feed_phase == FEED_PHASE_RUN)
         {
-            uint8_t flt;
-
-            state_lock();
-            flt = s_state.fault_code;
-            state_unlock();
-
-            (void)tx_frame("o:0");
-
-            if ((flt == APP_FAULT_UNDER) || (flt == APP_FAULT_OVER))
+            if (s_y_ready != 0U)
             {
-                /* F1 已欠差/超差锁存：不换料、不推进，终止序列等用户处理 */
-                s_feeding = 0U;
+                /* F1 确认本料完成（complete 且秤面稳定），权威触发。
+                 * 可能先于 F4 的重量阈值出现（落差补偿后实际略低于目标） */
+                uint8_t flt;
+
                 state_lock();
-                s_state.cmd_running = 0U;
+                flt = s_state.fault_code;
                 state_unlock();
+
+                s_y_ready = 0U;
+                (void)tx_frame("o:0");
+
+                if ((flt == APP_FAULT_UNDER) || (flt == APP_FAULT_OVER))
+                {
+                    feed_terminate();
+                }
+                else
+                {
+                    (void)feed_dispatch_next(cur);
+                }
             }
-            else if ((cur + 1U) < APP_MATERIAL_COUNT)
+            else if ((have != 0U) && (actual >= target))
             {
-                s_feeding = start_material((uint8_t)(cur + 1U));
-            }
-            else
-            {
-                s_feeding = 0U;
+                uint8_t flt;
+
                 state_lock();
-                s_state.cmd_running = 0U;
-                s_state.all_done = 1U;
+                flt = s_state.fault_code;
                 state_unlock();
+
+                (void)tx_frame("o:0");
+
+                if ((flt == APP_FAULT_UNDER) || (flt == APP_FAULT_OVER))
+                {
+                    /* F1 已欠差/超差锁存：不换料、不推进，终止序列等用户处理 */
+                    feed_terminate();
+                }
+                else if ((cur + 1U) < APP_MATERIAL_COUNT)
+                {
+                    s_feed_phase = FEED_PHASE_WAITY;
+                    s_phase_tick = HAL_GetTick();
+                }
+                else
+                {
+                    feed_finish_batch();
+                }
             }
+        }
+        else if (s_feed_phase == FEED_PHASE_WAITY)
+        {
+            if (s_y_ready != 0U)
+            {
+                s_y_ready = 0U;     /* o:0 已发，直接派发 */
+                (void)feed_dispatch_next(cur);
+            }
+            else if ((uint32_t)(HAL_GetTick() - s_phase_tick) >= APP_Y_WAIT_TIMEOUT_MS)
+            {
+                /* 10s 未收到 y:1：旧固件/帧丢失，回退原按重量轮询派发
+                 * （start_material 立即 n:/w:/o:1，与 v2.1 行为一致） */
+                if (start_material((uint8_t)(cur + 1U)) != 0U)
+                {
+                    s_feed_phase = FEED_PHASE_RUN;
+                }
+                else
+                {
+                    feed_terminate();
+                }
+            }
+        }
+        else if (s_feed_phase == FEED_PHASE_CHGWAIT)
+        {
+            if (s_stab_ok != 0U)
+            {
+                if (tx_frame_gap("o:1") != 0U)
+                {
+                    s_feed_phase = FEED_PHASE_RUN;
+                }
+                /* o:1 发送失败：下一轮重试（F1 尚未启动，重试无副作用） */
+            }
+            /* 15s 超时后继续等待换料完成，不自动发 o:1（安全优先） */
         }
     }
 

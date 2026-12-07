@@ -19,6 +19,11 @@ uint8_t HX711_FaultActive(void);
 uint8_t HX711_TareReady(void);
 /* 标定系数(1e7 除数域):Get_Weight 与漂移换算共用 */
 extern uint32_t hx711_xishu;
+/* 不钳位的有符号原始偏差(ADC counts):中值 − pi_weight,可为负。
+ * 零点追踪的唯一残差输入,全程 counts 域(1 count≈3.16mg,克域转换整除截断
+ * 会使 ±316 counts 内的残差丢失精度);负漂移时 weight 被钳 0,追踪必须读此值;
+ * weight/OLED/配料仍用钳位后的"物料重量",语义不变 */
+extern volatile int32_t hx711_raw_dev;
 /* 零点微调(ADC 域,counts):零点追踪每步直接移动 pi_weight。
  * 正=零点上移(秤偏重的补偿方向),负=下移;限幅 1..0xFFFFFF。
  * 仅 HX711weightTask 单任务写,无需临界区 */

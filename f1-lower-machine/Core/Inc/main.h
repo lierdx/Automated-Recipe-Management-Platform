@@ -94,9 +94,13 @@ void Error_Handler(void);
 #define DEF_ZT_IDLE_S        10u    /*零点追踪:进入追踪前须连续空闲的秒数(p:2 可调)*/
 #define DEF_ZT_WINDOW_S      5u     /*零点追踪:漂移观察窗口秒数(p:3 可调)*/
 #define ZT_WINDOW_MAX        60u    /*观察窗口上限(秒),环形缓冲长度*/
-#define ZT_DRIFT_LIMIT_CNT   (2u*WEIGHT_SCALE)  /*净重绝对值超过此值视为非空秤(残留料/手扶),不追踪。
-                                             *注意:2g 以内的残留料会被缓慢归零(0.5g/min 限速,OLED 可见)*/
-#define ZT_STABLE_BAND_CNT   (1u*WEIGHT_SCALE)  /*观察窗口内 max-min 超过此值视为不稳定(振动/触碰),重新计时*/
+#define ZT_DRIFT_LIMIT_G     2u     /*正方向残差门(克):超过视为非空秤(残留料/手扶),不追踪。
+                                     *注意:2g 以内的残留料会被缓慢归零(0.5g/min 限速,OLED 可见)。
+                                     *换算成 ADC counts 在 freertos.c 运行时做(1g≈1e7/xishu≈316counts)*/
+#define ZT_STABLE_BAND_G     1u     /*观察窗口内 max-min 超过此值(克)视为不稳定(振动/触碰),重新计时*/
+#define ZT_NEG_MAX_G         100u   /*空秤负方向追踪上限(克):载荷不可能为负,
+                                      *空秤负偏差只可能是零点漂移,追踪门槛放宽到此值;
+                                      *超过视为传感器异常,应人工处理而非静默追踪*/
 #define ZT_RATE_GPM_X10      5u     /*追踪限速:0.5g/min(×0.1g/min 单位),防止误判时读数突跳*/
 /* 落差补偿(DOCX 6.3 二次学习):EWMA α=3/10;est 可为负(关泵偏晚/落料回落),对称钳位 ±5g;
  * 连续学习 EST_MIN_SAMPLES 次后才参与预关断,避免初期样本噪声 */

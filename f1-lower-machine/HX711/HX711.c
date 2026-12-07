@@ -16,6 +16,14 @@ int   medleng = 0;          	//一组中值滤波数据中,进入滤波缓存的
 uint32_t	weight = 0;		      			//重量值
 uint32_t	pi_weight = 0;		        //皮重
 uint32_t	hx711_xishu=31580;		//这是一个修正系数，例如1000g砝码称出来是934g，则HX711_xishu=原数据*1000/934;
+/*不钳位的有符号原始偏差(ADC counts):中值 − pi_weight,零点追踪的唯一残差输入。
+ *原 per-sample 钳位(get<=pi_weight 时钳成 pi_weight)会把负漂移完全藏住——
+ *读数低于零点时全部被钳,追踪看到"完美空秤"(znet=0)而永不修正(实机验证:
+ *一夜负漂 27g 只追到 6.5g)。故追踪改读此值,且全程保持 counts 域——
+ *克域转换的整除截断会把 ±316 counts(±1g) 内的残差舍成 0,追踪静差退化到 ±1g。
+ *weight 仍在结果处钳 0,"物料不为负"的显示/配料语义不变。
+ *仅 HX711weightTask 单任务读写*/
+volatile int32_t hx711_raw_dev = 0;
 /*皮重有效性标志:开机后第一次成功的 Get_Tare 才置 1。烧录/复位瞬间 MCU 悬空
  *的 SCK 可能把 HX711 打入 power-down,首次读数未就绪导致 Get_Tare 超时返回、
  *pi_weight 保持 0;此时若继续用 pi_weight=0 计算重量,会把偏移二进制中点
@@ -154,7 +162,7 @@ void Get_Tare(void)//获取皮重
 	for(int i = 1; i < MEDIAN_LEN - 1; i++) {
 		temp_aa += buffer[i];
 	}
-	pi_weight=temp_aa/(MEDIAN_LEN - 2)+ZEROSTATE;
+	pi_weight = temp_aa/(MEDIAN_LEN - 2)+ZEROSTATE;
 	pi_ready = 1;    /*皮重已成功获取,Get_Weight 才允许开始更新重量*/
 	pi_weight_ref = pi_weight;   /*开机零点基准:漂移从此点起算*/
 }
@@ -186,7 +194,7 @@ int32_t HX711_DriftD10(void)
 
 void Get_Weight()	  //获取被测物体重量
 {
-	uint32_t get,aa;
+	uint32_t get;
 	/*皮重未就绪(开机皮重未成功获取/传感器尚在恢复):不更新重量,weight 保持 0,
 	 *防止 pi_weight=0 时把 0x800000 偏置误算成 ≈27000 的假净重。
 	 *皮重重试由 HX711weightTask 负责(HX711_TareReady() 为假时持续调用 Get_Tare)*/
@@ -194,7 +202,9 @@ void Get_Weight()	  //获取被测物体重量
 	for(uint8_t i=0;i<MEDIAN_LEN;i++){
 		get=Read_HX711();
 		if(get == HX711_READ_TIMEOUT)return;   /*超时:本次不更新重量,保持上次值*/
-		if(get <= pi_weight)get = pi_weight;
+		/*原 per-sample 负读数钳位已删除:低于零点的读数被钳成 pi_weight,
+		 *负漂移对追踪完全不可见。原始样本直接进中值缓冲,负偏差经
+		 *hx711_raw_dev 暴露给零点追踪*/
 		for(uint8_t j=0;j<i;j++){
 			if(get < buffer[j]){
 				uint32_t max = buffer[j];buffer[j] = get;get = max;
@@ -206,7 +216,15 @@ void Get_Weight()	  //获取被测物体重量
 	for(int i = 1; i < MEDIAN_LEN - 1; i++) {
 		temp_aa += buffer[i];
 	}
-	aa=(temp_aa/(MEDIAN_LEN - 2)-pi_weight);			     //测得的重量值减去皮重
+	/*有符号原始偏差(中值 − 零点):可为负。旧实现是无符号 uint32 减法,
+	 *靠 per-sample 钳位保证恒非负;钳位上移后必须改用有符号,否则下溢成 ~43 亿*/
+	int32_t aa_s = (int32_t)(temp_aa/(MEDIAN_LEN - 2)) - (int32_t)pi_weight;
+	/*不钳位有符号偏差(counts):供零点追踪使用,负漂移时为负值。
+	 *不做克域转换——转换放追踪/显示出口处,这里保持全精度*/
+	hx711_raw_dev = aa_s;
+	/*物料重量不能为负:weight 在最终结果处钳 0(钳位职责从采样点移到这里,
+	 *净重 = weight − showpiweight 及配料/显示行为与旧版完全一致)*/
+	uint32_t aa = (uint32_t)((aa_s < 0) ? 0 : aa_s);
 	/*重量换算:grams = aa*hx711_xishu/1e7,再按 WEIGHT_DECIMALS 放大为内部
 	 *计数单位(main.h)。64 位整数运算,标定系数 hx711_xishu 保持不变。*/
 	uint32_t weight_real=(uint32_t)(((uint64_t)aa*(uint64_t)hx711_xishu)/WEIGHT_RAW_DIV);

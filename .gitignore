@@ -52,3 +52,9 @@ Desktop.ini
 node_modules/
 build_log/
 mb_test.js
+
+# ===== 大文件备份包不入库 =====
+*.zip
+
+# ===== 例外：LVGL 界面字体是编译必需资源 =====
+!F4_LCD_UI_SS/assets/fonts/*.bin

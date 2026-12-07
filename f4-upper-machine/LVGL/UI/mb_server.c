@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file mb_server.c
  * @brief Modbus TCP server over LWIP netconn API.
  *
